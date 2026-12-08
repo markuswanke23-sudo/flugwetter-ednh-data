@@ -202,3 +202,36 @@ def test_stunde_hat_einzelwahrscheinlichkeiten():
     for k in ("p_basis_ok", "p_sicht_ok", "p_wind_ok", "p_gruen", "basis_klasse", "sicht_klasse"):
         assert k in tag and tag[k] is not None
     assert tag["p_gruen"] <= min(tag["p_basis_ok"], tag["p_sicht_ok"], tag["p_wind_ok"]) + 0.051     # Rundung ab +3 h: 10-%-Schritte
+
+
+# ------------------------------------------------------------------ Nahbereich-Ring (10 km)
+def test_ring_luv_tief_ist_konflikt():
+    r = assess.ring_check([9999, 9999, 9999, 400], 270, 6, CFG)          # Wind aus W, Westpunkt tief
+    assert "Luv (W" in r["konflikt"] and r["uebungsraum"] == "eingeschränkt"
+    r = assess.ring_check([400, 9999, 9999, 9999], 270, 6, CFG)          # tief im Norden, Wind aus W: kein Luv-Konflikt
+    assert r["konflikt"] is None and r["luv"] == "W"
+
+
+def test_ring_zwei_tiefe_punkte_sind_fragil_und_uebungsraum_nicht_frei():
+    r = assess.ring_check([400, 600, 9999, 9999], None, None, CFG)
+    assert "fragil" in r["konflikt"] and r["uebungsraum"] == "nicht frei"
+
+
+def test_ring_frei():
+    r = assess.ring_check([9999, 3000, 9999, 2500], 90, 5, CFG)
+    assert r["konflikt"] is None and r["uebungsraum"] == "frei"
+
+
+def test_ring_macht_gruene_stunde_unklar():
+    now = datetime(2026, 12, 8, 10, 50, tzinfo=timezone.utc)
+    ctx = make_ctx(now, CLEAR_DAY, n=4)
+    ohne = assess.build(ctx)
+    tag = [h for h in ohne["stunden"] if h["nacht"] == "tag" and h["lead_h"] <= 4]
+    assert tag, "Testannahme: Tagesstunden vorhanden"
+    ctx2 = make_ctx(now, CLEAR_DAY, n=4)
+    ctx2["model"]["ring"] = {h["t"]: [400, 500, 9999, 9999] for h in ohne["stunden"]}
+    mit = assess.build(ctx2)
+    for a, b in zip(ohne["stunden"][:5], mit["stunden"][:5]):
+        if b["nacht"] == "tag":
+            assert b["level"] >= a["level"] and b["uebungsraum"] == "nicht frei"
+            assert b["level"] >= 1 and b["sicherheit"] == "unklar" or b["level"] == 2

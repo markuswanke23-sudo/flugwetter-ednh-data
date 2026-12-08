@@ -230,8 +230,40 @@ def comparison(ctx, jetzt):
         sat_o = {"alter_min": sat.get("alter_min"), "veraltet": True}
     wc = ctx.get("webcam") or {}
     wc_o = {k: wc.get(k) for k in ("tag", "alter_min", "hinweis", "verhaeltnis", "sicht_klasse", "absolut", "blauer_himmel", "ref_n", "ref_ok", "sicht_min_km", "nur_untergrenze", "ziel_km") if k in wc} or None
-    return {"zeile": zeile, "umgebung": umg, "umgebung_schlechtester": worst, "dwd": dwd, "satellit": sat_o, "webcam": wc_o,
+    return {"zeile": zeile, "umgebung": umg, "umgebung_schlechtester": worst, "uebungsraum": ({"wort": jetzt.get("uebungsraum"), "text": jetzt.get("ring_text")} if jetzt.get("uebungsraum") else None), "dwd": dwd, "satellit": sat_o, "webcam": wc_o,
             "ednh": {"stufe": jetzt["level"], "wort": ed, "sicherheit": jetzt["sicherheit"], "begruendung": jetzt["begruendung"]}}
+
+
+RING_NAMES = ("N", "O", "S", "W")
+
+
+def ring_check(ring, wdir, wspd, cfg):
+    """Nahbereich (~10 km, Modell ICON-D2): Stabilitaets-/Luv-Pruefung und Uebungsraum-Hinweis.
+    ring = [N, O, S, W] Basis ft AGL (NONE_FT = keine Wolke, None = unbekannt). wdir = Richtung, AUS der der Wind kommt.
+    -> {'konflikt': str|None, 'uebungsraum': 'frei'|'eingeschränkt'|'nicht frei'|'unklar', 'text': str}"""
+    pr = cfg["platzrunde"]
+    gelb, gruen = pr["gelb"]["basis_agl_ft"], pr["gruen"]["basis_agl_ft"]
+    tief = [i for i, v in enumerate(ring) if v is not None and v < gelb]
+    mittel = [i for i, v in enumerate(ring) if v is not None and v < gruen]
+    unbek = [i for i, v in enumerate(ring) if v is None]
+    konflikt = None
+    luv = None
+    if wspd is not None and wspd >= 3 and wdir is not None:
+        luv = int(round(wdir / 90.0)) % 4
+        if luv in tief:
+            konflikt = f"Nahbereich: tiefe Wolken im Luv ({RING_NAMES[luv]}, ~10 km, Basis ~{int(ring[luv])} ft) – können zum Platz driften"
+    if konflikt is None and len(tief) >= 2:
+        konflikt = f"Nahbereich (~10 km): tiefe Basis in {' und '.join(RING_NAMES[i] for i in tief)} – Lage am Platz fragil"
+    if len(tief) >= 2:
+        wort = "nicht frei"
+    elif mittel or tief:
+        wort = "eingeschränkt"
+    elif len(unbek) >= 2:
+        wort = "unklar"
+    else:
+        wort = "frei"
+    teile = [f"{RING_NAMES[i]} {'frei' if ring[i] is not None and ring[i] >= NONE_FT else (str(int(ring[i])) + ' ft' if ring[i] is not None else '?')}" for i in range(4)]
+    return {"konflikt": konflikt, "uebungsraum": wort, "text": "Basis im 10-km-Ring (Modell): " + ", ".join(teile), "luv": None if luv is None else RING_NAMES[luv]}
 
 
 # ------------------------------------------------------------------ Gesamtbewertung
@@ -340,6 +372,13 @@ def build(ctx):
                 if _taf_level(tf, (t + timedelta(minutes=30)).timestamp(), cfg, ic, True) == 2:
                     konflikt.append(f"TAF {ic} erwartet für diese Stunde Sicht/Basis unter Minimum")
                     break
+        # Nahbereich-Ring (10 km): nur Kontext fuer die Sicherheit, die Ampel selbst bleibt am Platz
+        rc = None
+        om0 = (ctx.get("om") or {}).get(k) or {}
+        if lead <= 12 and (model.get("ring") or {}).get(k):
+            rc = ring_check(model["ring"][k], om0.get("wind_direction_10m"), om0.get("wind_speed_10m"), cfg)
+            if rc["konflikt"] and (lead <= 6 or "fragil" in rc["konflikt"]):
+                konflikt.append(rc["konflikt"])
         # Widerspruch lokaler Quellen untereinander (z. B. Webcam klar, Satellit Wolke)
         if lead <= 3 and ev["widerspruch"]:
             konflikt.append("lokale Quellen widersprechen sich: " + "; ".join(a["text"] for a in ev["gegen"]))
@@ -357,6 +396,9 @@ def build(ctx):
             out["sicherheit"] = "wahrscheinlich"
         if out["level"] == 0 and lead <= 1 and can_raise:
             out["sicherheit"] = "wahrscheinlich" if out["sicherheit"] == "belegt" else out["sicherheit"]
+        if rc:
+            out["uebungsraum"] = rc["uebungsraum"]
+            out["_ring_text"] = rc["text"]
         out["deckel_basis_ft"] = None if cb is None else int(round(cb))
         out["deckel_sicht_km"] = None if cv is None else round(cv, 1)
         out["_t"] = t
@@ -364,6 +406,7 @@ def build(ctx):
 
     jetzt = dict(hours[0]) if hours else {}
     jetzt.pop("_t", None)
+    jetzt["ring_text"] = jetzt.pop("_ring_text", None)
     pos, neg = [], []
     if agg["n"]:
         pos.append(f"{agg['n']} Nachbar-METAR im Filter ({', '.join(agg['ids'])}), Basis auf EDNH umgerechnet")
@@ -389,6 +432,7 @@ def build(ctx):
         w["stufe"] = rt.day_level(w)
     for h in hours:
         h.pop("_t", None)
+        h.pop("_ring_text", None)
     bw = {d.isoformat(): [iso(v[0]), iso(v[1])] if v else None for d, v in w_by_day.items()}
     return {"stunden": hours, "jetzt": jetzt, "tage": wins, "vergleich": vergleich, "bcmt_ecet": bw,
             "obs_stufe": obs_level, "aufloesung": {"punkte": pts, "schnell": fast, "gruende": why_diss},

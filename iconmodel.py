@@ -74,6 +74,35 @@ def nine_cells(base=None):
     return np.argsort(d)[:9]
 
 
+RING_KM = 10.0
+RING_NAMES = ("N", "O", "S", "W")
+
+
+def grid_cells(base=None):
+    """(9 Kernpunkte um EDNH, 4 Ringpunkte N/O/S/W in ~10 km). Der Ring kostet keinen zusaetzlichen Download (gleiche GRIB-Dateien)."""
+    base = base or BASE
+
+    def one(p):
+        run = sorted(x for x in hrefs(f"{base}{p}/r/") if x.startswith("20"))[-1]
+        g = ec.codes_new_from_message(get(f"{base}{p}/r/{run}s/PT000H00M.grib2"))
+        v = ec.codes_get_values(g)
+        ec.codes_release(g)
+        return v
+
+    la, lo = one("CLAT"), one("CLON")
+    if np.abs(la).max() < 3:
+        la, lo = np.degrees(la), np.degrees(lo)
+    kx = np.cos(np.radians(LAT))
+
+    def nearest(lat, lon):
+        return int(np.argmin((la - lat) ** 2 + ((lo - lon) * kx) ** 2))
+
+    core = np.argsort((la - LAT) ** 2 + ((lo - LON) * kx) ** 2)[:9]
+    dlat, dlon = RING_KM / 111.2, RING_KM / (111.2 * kx)
+    ring = [nearest(LAT + dlat, LON), nearest(LAT, LON + dlon), nearest(LAT - dlat, LON), nearest(LAT, LON - dlon)]
+    return core, np.array(ring)
+
+
 def _scan(levels, step, clc, hh, hh_ground, c):
     """Basis (ft AGL) am Punkt c; NONE_FT = keine Schicht >= 50 %; None = unbekannt (Schicht fehlt unterhalb der Basis)."""
     for l in levels:                        # von unten nach oben
@@ -86,7 +115,8 @@ def _scan(levels, step, clc, hh, hh_ground, c):
 
 
 def compute_model(run):
-    cells = nine_cells()
+    core, ring = grid_cells()
+    cells = np.concatenate([core, ring])
     with ThreadPoolExecutor(max_workers=8) as ex:
         hl = list(range(66, LEVELS[-1] - 1, -1))
         hh = dict(zip(hl, ex.map(lambda l: field(f"HHL/lvt1/150/lv1/{l}/r/{run}/s/PT000H00M.grib2", cells), hl)))
@@ -100,7 +130,8 @@ def compute_model(run):
             extra[p] = [None if v is None else float(v[0]) for v in vals]
     out = []
     for s in STEPS:
-        out.append({"cells": [_scan(LEVELS, s, clc, hh, hh[66], c) for c in range(9)], "cl_low": extra["CLCL"][s], "cl_tot": extra["CLCT"][s]})
+        sc = [_scan(LEVELS, s, clc, hh, hh[66], c) for c in range(13)]
+        out.append({"cells": sc[:9], "ring": sc[9:], "cl_low": extra["CLCL"][s], "cl_tot": extra["CLCT"][s]})
     return out
 
 
@@ -153,6 +184,28 @@ def samples_d2(model, t0):
                 if 0 <= nb < len(model) and model[nb]["cells"][c] is not None:
                     sm.append(min(model[nb]["cells"][c], v))
         out[iso(t0 + timedelta(hours=s))] = sm
+    return out
+
+
+def ring_d2(model, t0):
+    """{iso_stunde: [N, O, S, W] ft AGL (NONE_FT = keine Wolke, None = unbekannt)}; Glaettung nur nach UNTEN (min mit Nachbarstunden)."""
+    out = {}
+    for s, m in enumerate(model):
+        r = m.get("ring")
+        if not r:
+            continue
+        row = []
+        for c in range(4):
+            v = r[c]
+            if v is None:
+                row.append(None)
+                continue
+            for nb in (s - 1, s + 1):
+                w = (model[nb].get("ring") or [None] * 4)[c] if 0 <= nb < len(model) else None
+                if w is not None:
+                    v = min(v, w)
+            row.append(v)
+        out[iso(t0 + timedelta(hours=s))] = row
     return out
 
 

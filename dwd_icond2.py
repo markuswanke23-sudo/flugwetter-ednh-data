@@ -54,8 +54,8 @@ def load_model_d2(status):
     cache = jload("model_cache.json", {})
     try:
         run = im.latest_run()
-        if cache.get("run") != run:
-            log("neuer ICON-D2-Lauf", run, "- rechne Modell ...")
+        if cache.get("run") != run or (cache.get("model") and "ring" not in cache["model"][0]):
+            log("ICON-D2-Lauf", run, "- rechne Modell (Kern + 10-km-Ring) ...")
             model = im.compute_model(run)
             if im.is_complete(model):
                 cache = {"run": run, "model": model, "komplett": True}
@@ -125,7 +125,8 @@ def main():
         t0e = im.run_time(eu["run"])
         base_samples.update({k: v for k, v in im.samples_eu(eu["model"], t0e, d2_end + timedelta(hours=1)).items() if k not in base_samples})
     model_alter = (now - t0).total_seconds() / 3600
-    model = {"base": base_samples, "alter_h": model_alter, "incomplete": not d2.get("komplett", True), "lauf": iso(t0)}
+    ring = im.ring_d2(d2["model"], t0)
+    model = {"ring": ring, "base": base_samples, "alter_h": model_alter, "incomplete": not d2.get("komplett", True), "lauf": iso(t0)}
 
     # ---- Beobachtungen
     ids = ",".join(s["icao"] for s in CFG["stationen"]["metar"] + CFG["stationen"].get("anzeige_nur", []))
