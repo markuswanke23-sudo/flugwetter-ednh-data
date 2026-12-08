@@ -210,6 +210,218 @@ def om_vis():
         return {}
 
 
+# ---------------------------------------------------------------- Sicht: Kalibrierung (Modellwerte -> METAR-Sichtklasse)
+CLASS_EDGES = [1.0, 2.0, 5.0, 8.0, 9.95]                 # km; Klassen: <1, 1-2, 2-5, 5-8, 8-10, >10 (>10 = gedeckelt/zensiert)
+CLASS_LAB = ["<1", "1-2", "2-5", "5-8", "8-10", ">10"]
+REP_DEF = [0.6, 1.5, 3.5, 6.5, 9.0, 10.0]                # Vertreterwert je Klasse (km), ersetzt durch den Median aus den Trainingsdaten
+STN_XY = {"EDJA": (47.989, 10.239), "ETSL": (48.186, 10.861), "EDMA": (48.425, 10.932), "ETHL": (48.220, 9.910)}
+OM_VARS = "temperature_2m,dew_point_2m,relative_humidity_2m,wind_speed_10m,cloud_cover_low,shortwave_radiation,visibility"
+CAL_FILE = "calibration.json"
+TRAIN_DAYS = 14
+
+
+def vclass(km):
+    return int(np.searchsorted(CLASS_EDGES, km, side="right"))
+
+
+def dclass(km):
+    """Anzeigeklassen ab +3 h"""
+    return "<2" if km < 2 else "2-5" if km < 5 else "5-8" if km < 8 else ">8"
+
+
+def feats(t2, td, rh, ws, cl, rad, hour):
+    sp = min(max(t2 - td, 0.0), 8.0)
+    a = 2 * np.pi * hour / 24.0
+    return [sp, sp * sp / 8.0, rh / 100.0, min(ws, 40.0) / 10.0, cl / 100.0, min(rad, 800.0) / 400.0, float(np.sin(a)), float(np.cos(a))]
+
+
+def om_rows(j):
+    """Open-Meteo-Antwort -> {zeitschluessel: (features, modellsicht_km)}"""
+    h = j["hourly"]
+    out = {}
+    for i, t in enumerate(h["time"]):
+        v = [h[k][i] for k in ("temperature_2m", "dew_point_2m", "relative_humidity_2m", "wind_speed_10m", "cloud_cover_low", "shortwave_radiation")]
+        if any(x is None for x in v):
+            continue
+        vis = h["visibility"][i]
+        out[t[:13]] = (feats(*v, int(t[11:13])), None if vis is None else vis / 1000.0)
+    return out
+
+
+def fetch_training(now):
+    """METAR der letzten 14 Tage (je Station/Stunde der Bericht nahe der vollen Stunde) + zugehoerige Modellwerte"""
+    end = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    obs = {}
+    wins = [(end - timedelta(days=k), 24) for k in range(TRAIN_DAYS)] + [(now, max(2, int((now - end).total_seconds() // 3600) + 2))]
+    ids = ",".join(STN_XY)
+    for we, hrs in wins:
+        try:
+            data = json.loads(get(f"https://aviationweather.gov/api/data/metar?ids={ids}&format=json&hours={hrs}&date={we:%Y-%m-%dT%H:%M:%SZ}", 40).decode())
+        except Exception as e:
+            log("METAR-Fenster fehlgeschlagen:", we, e)
+            continue
+        for m in data or []:
+            ic, ot, v = m.get("icaoId"), m.get("obsTime"), m.get("visib")
+            if ic not in STN_XY or not ot or v is None or v == "":
+                continue
+            cens = isinstance(v, str) and "+" in v
+            km = 10.0 if cens else float(v) * 1.609
+            tt = datetime.fromtimestamp(ot + 600, timezone.utc)
+            hk = tt.strftime("%Y-%m-%dT%H")
+            dist = abs(ot - (tt.replace(minute=0, second=0).timestamp()))
+            if (ic, hk) not in obs or dist < obs[(ic, hk)][2]:
+                obs[(ic, hk)] = (min(km, 10.0), cens or km >= 9.95, dist)
+        time.sleep(0.4)
+    rows = []
+    sd, ed = (end - timedelta(days=TRAIN_DAYS)).strftime("%Y-%m-%d"), now.strftime("%Y-%m-%d")
+    for ic, (la, lo) in STN_XY.items():
+        try:
+            j = json.loads(get(f"https://historical-forecast-api.open-meteo.com/v1/forecast?latitude={la}&longitude={lo}&start_date={sd}&end_date={ed}&hourly={OM_VARS}&timezone=UTC", 60).decode())
+            om = om_rows(j)
+        except Exception as e:
+            log("Open-Meteo-Historie fehlgeschlagen:", ic, e)
+            continue
+        for (i2, hk), (km, cens, _) in obs.items():
+            if i2 == ic and hk in om:
+                x, mv = om[hk]
+                rows.append({"ic": ic, "t": hk, "x": x, "km": km, "cls": vclass(km), "model_km": mv})
+    return rows
+
+
+def softmax(z):
+    z = z - z.max(axis=1, keepdims=True)
+    e = np.exp(z)
+    return e / e.sum(axis=1, keepdims=True)
+
+
+def fit_softmax(X, y, K=6, l2=0.02, iters=1500):
+    mu, sd = X.mean(axis=0), X.std(axis=0)
+    sd[sd < 1e-6] = 1.0
+    Xs = np.hstack([np.ones((len(X), 1)), (X - mu) / sd])
+    W = np.zeros((Xs.shape[1], K))
+    Y = np.eye(K)[y]
+    m, v = np.zeros_like(W), np.zeros_like(W)
+    for t in range(1, iters + 1):
+        g = Xs.T @ (softmax(Xs @ W) - Y) / len(Xs) + l2 * np.r_[np.zeros((1, K)), W[1:]] 
+        m = 0.9 * m + 0.1 * g
+        v = 0.999 * v + 0.001 * g * g
+        W -= 0.05 * (m / (1 - 0.9 ** t)) / (np.sqrt(v / (1 - 0.999 ** t)) + 1e-8)
+    return {"mu": mu.tolist(), "sd": sd.tolist(), "W": W.tolist()}
+
+
+def predict_p(model, X):
+    mu, sd, W = np.array(model["mu"]), np.array(model["sd"]), np.array(model["W"])
+    Xs = np.hstack([np.ones((len(X), 1)), (np.array(X) - mu) / sd])
+    return softmax(Xs @ W)
+
+
+def pick_class(p, q=0.4):
+    """konservativ: unterste Klasse, bei der die kumulierte Wahrscheinlichkeit >= q ist"""
+    c = np.cumsum(p)
+    return int(np.argmax(c >= q))
+
+
+def quality(rows, P, reps, model_cls):
+    y = np.array([r["cls"] for r in rows])
+    pc = np.array([pick_class(p) for p in P])
+    km = np.array([r["km"] for r in rows])
+    disp = lambda a: np.array([0 if x < 2 else 1 if x < 5 else 2 if x < 8 else 3 for x in a])
+    ykm = np.array(reps)[pc]
+    mk = np.array([r["model_km"] if r["model_km"] is not None else np.nan for r in rows])
+    ok = ~np.isnan(mk)
+    res = {
+        "n": int(len(rows)),
+        "treffer_kalibriert": round(float((pc == y).mean()), 3),
+        "treffer_modell": round(float((model_cls[ok] == y[ok]).mean()), 3) if ok.any() else None,
+        "treffer_anzeige_kalibriert": round(float((disp(ykm) == disp(km)).mean()), 3),
+        "treffer_anzeige_modell": round(float((disp(mk[ok]) == disp(km[ok])).mean()), 3) if ok.any() else None,
+        "fehler_je_klasse_km": {},
+    }
+    for c in range(6):
+        sel = y == c
+        if sel.any():
+            res["fehler_je_klasse_km"][CLASS_LAB[c]] = {"n": int(sel.sum()), "kalibriert": round(float(np.mean(ykm[sel] - km[sel])), 2),
+                                                        "modell": round(float(np.nanmean(np.minimum(mk[sel], 10) - km[sel])), 2) if (sel & ok).any() else None}
+    return res
+
+
+def fit_calibration(now):
+    rows = fetch_training(now)
+    if len(rows) < 200:
+        raise RuntimeError(f"zu wenig Trainingsdaten ({len(rows)})")
+    X = np.array([r["x"] for r in rows])
+    y = np.array([r["cls"] for r in rows])
+    day = np.array([(datetime.strptime(r["t"], "%Y-%m-%dT%H") - datetime(2026, 1, 1)).days for r in rows])
+    reps = []
+    for c in range(6):
+        v = [r["km"] for r in rows if r["cls"] == c]
+        reps.append(round(float(np.median(v)), 2) if len(v) >= 5 else REP_DEF[c])
+    # Rueckblick: blockweise Kreuzvalidierung (je 2 Tage am Stueck), Vorhersage nur aus Daten ausserhalb des Blocks
+    fold = (day // 2) % 7
+    P = np.zeros((len(rows), 6))
+    for f in range(7):
+        te = fold == f
+        if te.sum() == 0 or (~te).sum() < 100:
+            continue
+        P[te] = predict_p(fit_softmax(X[~te], y[~te]), X[te])
+    mc = np.array([vclass(r["model_km"]) if r["model_km"] is not None else -1 for r in rows])
+    q = quality(rows, P, reps, mc)
+    model = fit_softmax(X, y)
+    cal = {"fit": iso(now), "klassen": CLASS_LAB, "rep_km": reps, "model": model, "qualitaet_cv14d": q,
+           "hinweis": "multinomiale logistische Regression (numpy); Ziel = METAR-Sichtklasse, Prediktoren: Taupunktabstand, rel. Feuchte, Wind, cloud_cover_low, Strahlung, Stunde"}
+    jsave(CAL_FILE, cal)
+    cal["_rows"] = rows   # nur im Speicher (fuer Auswertung), nicht gespeichert
+    cal["_P"] = P
+    return cal
+
+
+def get_calibration(now):
+    cal = jload(CAL_FILE, {})
+    try:
+        if not cal.get("fit") or (now - datetime.strptime(cal["fit"], "%Y-%m-%dT%H:%MZ").replace(tzinfo=timezone.utc)) > timedelta(hours=23):
+            log("fitte Sicht-Kalibrierung ...")
+            cal = fit_calibration(now)
+    except Exception as e:
+        log("Kalibrierung fehlgeschlagen, nutze vorhandene:", e)
+    return cal if cal.get("model") else None
+
+
+def build_sicht(cal, obs, now):
+    j = json.loads(get(f"https://api.open-meteo.com/v1/forecast?latitude={LAT}&longitude={LON}&hourly={OM_VARS}&forecast_days=5&timezone=UTC", 40).decode())
+    om = om_rows(j)
+    keys = sorted(om)
+    P = predict_p(cal["model"], [om[k][0] for k in keys])
+    reps = cal["rep_km"]
+    cls = [pick_class(p) for p in P]
+    calkm = [reps[c] for c in cls]
+    obs_vis = agg_worst2([(o["vis"], o["km"]) for o in obs if o["vis"] is not None]) if obs else None
+    nk = now.strftime("%Y-%m-%dT%H")
+    i0 = keys.index(nk) if nk in keys else 0
+    fin = list(calkm)
+    guard = [False] * len(keys)
+    if obs_vis is not None:
+        for i in range(i0, len(keys)):
+            w = max(0.0, 1 - (i - i0) / 6.0)       # Abklingen ueber 6 h
+            fin[i] = w * obs_vis + (1 - w) * calkm[i]
+        if obs_vis < 5.0:                          # Waechter: erst anheben, wenn kalibriert >= 5 km in 2 Stunden in Folge
+            k = len(keys)
+            for i in range(i0, len(keys) - 1):
+                if calkm[i] >= 5.0 and calkm[i + 1] >= 5.0:
+                    k = i
+                    break
+            for i in range(i0, k):
+                if fin[i] > 4.9:
+                    fin[i], guard[i] = 4.9, True
+    out = []
+    for i, k in enumerate(keys):
+        out.append({"t": k + ":00Z", "vis_km": round(fin[i], 1), "vis_klasse": dclass(fin[i]), "vis_km_cal": calkm[i],
+                    "vis_cal_klasse": CLASS_LAB[cls[i]], "p_lt5": round(float(P[i][:3].sum()), 2), "vis_guard": guard[i],
+                    "model_vis_km": None if om[k][1] is None else round(om[k][1], 2)})
+    info = {"obs_vis_km": None if obs_vis is None else round(obs_vis, 2), "guard_aktiv": bool(obs_vis is not None and obs_vis < 5.0),
+            "kalibrierung": cal.get("fit"), "qualitaet": cal.get("qualitaet_cv14d")}
+    return out, info
+
+
 def main():
     now = datetime.now(timezone.utc)
     prev = jload("icond2.json", {})
@@ -267,6 +479,15 @@ def main():
 
     # ---- 6. Verifikation: Log der naechsten 6 h, Vergleich aktueller METAR gegen frueher abgegebene Prognosen
     vis_fc = om_vis()
+    sicht, sicht_info = None, {}
+    try:
+        cal = get_calibration(now)
+        if cal:
+            sicht, sicht_info = build_sicht(cal, obs, now)
+    except Exception as e:
+        log("Sichtprognose fehlgeschlagen (Fallback auf bisherige Logik):", e)
+    if sicht:
+        vis_fc = {x["t"]: x["vis_km"] for x in sicht}
     flog = jload("forecast_log.json", [])
     try:
         verif = verify(obs, flog, now)
@@ -295,6 +516,8 @@ def main():
         "basis_guard_aktiv": bool(guard_active),
         "metar_basis_ft": obs_base,
         "modellfehler_24h": (verif or {}).get("24h"),
+        "sicht_stunden": sicht,
+        "sicht_info": sicht_info,
         "stunden": hours,
     }
     jsave("icond2.json", doc)
@@ -339,6 +562,7 @@ def verify(obs, flog, now):
         "basis_bias_ft": round(statistics.mean(be)) if be else None,
         "basis_mae_ft": round(statistics.mean(abs(x) for x in be)) if be else None,
         "sicht_bias_km": round(statistics.mean(se), 1) if se else None,
+        "sicht_median_km": round(statistics.median(se), 1) if se else None,
         "sicht_mae_km": round(statistics.mean(abs(x) for x in se), 1) if se else None,
     }
     out = {"stand": iso(now), "hinweis": "Fehler = Modell - Beobachtung (+ = Modell zu hoch bzw. zu optimistisch); Basis in ft (bei 5000 ft gekappt), Sicht in km (bei 10 km gekappt)",
