@@ -1,0 +1,368 @@
+"""Lokales Nowcast (0-3 h) und Gesamtbewertung fuer EDNH.
+
+Idee: Das Modell (ICON-D2/EU + Sichtkalibrierung) liefert Verteilungen fuer Basis und Sicht. Beobachtungen der
+Nachbarplaetze (auf EDNH umgerechnet) wirken als DECKEL: die Prognose darf nicht besser sein als die Beobachtung,
+solange keine Besserung belegt ist; der Deckel steigt danach nur allmaehlich (Abklingen statt Spruenge).
+'Lokal besser als die Umgebung' ist nur mit mindestens einer unabhaengigen Evidenz erlaubt.
+"""
+from datetime import timedelta
+
+import metarlib as ml
+import rating as rt
+from fwconfig import NONE_FT
+from fwutil import BERLIN, day_window, floor_hour, iso, parse_iso, sun_elevation
+
+VIS_CLASS_CAP = {"<1": 1.0, "1-2": 2.0, "2-5": 5.0, "5-8": 8.0}
+
+
+# ------------------------------------------------------------------ Deckel
+def cap_at(v0, lead, rate, hold):
+    """Deckelwert zur Vorlaufzeit lead (h): v0 fuer lead < hold, danach linearer Anstieg."""
+    if v0 is None:
+        return None
+    if lead < hold:
+        return v0
+    return v0 + rate * (lead - hold + 1)
+
+
+def dissolution(ctx):
+    """Aufloesungs-Punkte (0..n) + Hinweise: Strahlung, Wind, Spread-Trend, Beobachtungstrend, Modell-Basis, TAF."""
+    cfg, now, om = ctx["cfg"], ctx["now"], ctx.get("om") or {}
+    ac = cfg["aufloesung"]
+    t0 = floor_hour(now)
+    k = lambda h: iso(t0 + timedelta(hours=h))  # noqa: E731
+    pts, why = 0, []
+    rad = [om.get(k(h), {}).get("shortwave_radiation") for h in range(0, 4)]
+    rad = [r for r in rad if r is not None]
+    if rad and max(rad) >= ac["strahlung_w_m2_min"]:
+        pts += 1
+        why.append(f"Einstrahlung bis {int(max(rad))} W/m²")
+    w = om.get(k(0), {}).get("wind_speed_10m")
+    if w is not None and w >= ac["wind_kt_min"]:
+        pts += 1
+        why.append(f"Wind {int(round(w))} kt (Durchmischung)")
+    sp = []
+    for h in (0, 3):
+        o = om.get(k(h), {})
+        if o.get("temperature_2m") is not None and o.get("dew_point_2m") is not None:
+            sp.append(o["temperature_2m"] - o["dew_point_2m"])
+    if len(sp) == 2 and (sp[1] - sp[0]) / 3.0 >= ac["spread_trend_k_pro_h_min"]:
+        pts += 1
+        why.append(f"Spread steigt ({sp[0]:.1f} → {sp[1]:.1f} K in 3 h)")
+    tr = ctx.get("obs_trend")
+    if tr is not None and tr >= 1:
+        pts += 1
+        why.append("Beobachtung der Nachbarplätze bessert sich")
+    mb = ctx["model"]["base"]
+    b0, b3 = mb.get(k(0)), mb.get(k(3))
+    if b0 and b3:
+        q0, q3 = sorted(b0)[len(b0) // 4], sorted(b3)[len(b3) // 4]
+        if q3 >= max(1.5 * q0, cfg["platzrunde"]["gelb"]["basis_agl_ft"]):
+            pts += 1
+            why.append("ICON hebt die Basis in 3 h")
+    ts3 = (t0 + timedelta(hours=3)).timestamp()
+    imp = [ic for ic, taf in (ctx.get("taf") or {}).items() if ml.station_meta(cfg).get(ic, {}).get("km", 99) <= 40 and _taf_level(taf, ts3, cfg, ic) == 0]
+    if imp:
+        pts += 1
+        why.append("TAF " + "/".join(imp) + " erwartet Besserung")
+    return pts, why
+
+
+def _taf_level(taf, ts, cfg, ic, pessimistic=False):
+    st = ml.taf_state(taf, ts, pessimistic)
+    if not st:
+        return None
+    meta = ml.station_meta(cfg)[ic]
+    return ml.level_of(st.get("vis"), ml.base_to_ednh(st.get("base", NONE_FT), meta["elev_m"], cfg), cfg)
+
+
+# ------------------------------------------------------------------ Lokale Evidenz
+def local_evidence(ctx):
+    """Welche unabhaengigen Quellen sprechen fuer / gegen 'EDNH offen'? -> dict mit Listen und Gate je Groesse."""
+    cfg, now = ctx["cfg"], ctx["now"]
+    lc = cfg["lokal"]
+    vis_for, base_for, against, notes, caps = [], [], [], [], []
+    wc = ctx.get("webcam")
+    if wc:
+        if not wc.get("tag"):
+            notes.append("Webcam: keine Auswertung (Dunkelheit)")
+        elif wc.get("sicht_klasse") and wc.get("ref_ok"):
+            k = wc["sicht_klasse"]
+            txt = f"Webcam: Fernsicht {k} km ({wc.get('konfidenz', 'mittel')}, {wc.get('alter_min', '?')} min alt)"
+            if k in (">8", "5-8"):
+                vis_for.append({"quelle": "webcam", "text": txt, "alter_min": wc.get("alter_min")})
+            else:
+                against.append({"quelle": "webcam", "text": txt, "aspekt": "sicht", "alter_min": wc.get("alter_min")})
+                caps.append(("vis", VIS_CLASS_CAP.get(k), "Webcam"))
+            if wc.get("blauer_himmel"):
+                base_for.append({"quelle": "webcam", "text": "Webcam: blauer Himmel sichtbar (keine tiefe Bewölkung)", "alter_min": wc.get("alter_min")})
+        elif wc.get("tag"):
+            notes.append("Webcam: Referenz im Aufbau (" + str(wc.get("ref_n", 0)) + "/" + str(cfg["webcam"]["ref_min_n"]) + " Klarluft-Bilder) – nur Merkmale gespeichert")
+    d = (ctx.get("dwd") or {}).get("02387")
+    if d and d.get("vis") is not None and d.get("age", 999) <= 100:
+        txt = f"DWD Buchloe ({d['km']:.0f} km, {d['elev_m']:.0f} m): Sicht {d['vis']:.1f} km, {d.get('age', '?')} min alt"
+        if d["vis"] >= lc["dwd_lokal_vis_km_min"]:
+            vis_for.append({"quelle": "dwd_buchloe", "text": txt, "alter_min": d.get("age")})
+        elif d["vis"] < cfg["platzrunde"]["gruen"]["sicht_km"]:
+            against.append({"quelle": "dwd_buchloe", "text": txt, "aspekt": "sicht", "alter_min": d.get("age")})
+    sat = ctx.get("sat")
+    if sat and sat.get("pixel"):
+        e = sat["pixel"].get("EDNH")
+        others = {k: v for k, v in sat["pixel"].items() if k != "EDNH"}
+        cl = [k for k, v in others.items() if v.get("wolke")]
+        if e is not None and not e.get("wolke") and cl:
+            vis_for.append({"quelle": "satellit", "text": f"Satellit: EDNH-Pixel wolkenfrei, {'/'.join(cl)} bewölkt ({sat.get('alter_min', '?')} min alt)", "alter_min": sat.get("alter_min")})
+            base_for.append(vis_for[-1])
+        elif e is not None and e.get("wolke") and (e.get("top_m") is None or e["top_m"] <= 3500):
+            against.append({"quelle": "satellit", "text": f"Satellit: Wolke über EDNH (Top {int(e['top_m'])} m)" if e.get("top_m") else "Satellit: Wolke über EDNH", "aspekt": "basis", "alter_min": sat.get("alter_min")})
+    for fb in ctx.get("feedback") or []:
+        age = (now - parse_iso(fb["t"])).total_seconds() / 60
+        if 0 <= age <= 90:
+            p = fb.get("platzrunde")
+            if p == "moeglich":
+                vis_for.append({"quelle": "feedback", "text": f"Pilot-Rückmeldung {int(age)} min alt: Platzrunden möglich", "alter_min": int(age)})
+                base_for.append(vis_for[-1])
+            elif p in ("nicht_moeglich", "eingeschraenkt"):
+                against.append({"quelle": "feedback", "text": f"Pilot-Rückmeldung {int(age)} min alt: Platzrunden {'nicht möglich' if p == 'nicht_moeglich' else 'eingeschränkt'}", "aspekt": "beides", "alter_min": int(age)})
+                gy = cfg["platzrunde"]["gelb"] if p == "nicht_moeglich" else cfg["platzrunde"]["gruen"]
+                caps.append(("vis", gy["sicht_km"] - 0.01, "Pilot"))
+                caps.append(("base", gy["basis_agl_ft"] - 1, "Pilot"))
+    g = ctx.get("gelernt")
+    if g and g.get("ok"):
+        vis_for.append({"quelle": "gelernt", "text": g["text"], "alter_min": None})
+        base_for.append(vis_for[-1])
+    against_vis = [a for a in against if a["aspekt"] in ("sicht", "beides")]
+    against_base = [a for a in against if a["aspekt"] in ("basis", "beides")]
+    return {
+        "vis_gate": len(vis_for) >= lc["min_evidenz"] and not against_vis,
+        "base_gate": len(base_for) >= lc["min_evidenz"] and not against_base,
+        "fuer": _uniq(vis_for + base_for), "gegen": against, "hinweise": notes, "caps": caps,
+        "widerspruch": bool((vis_for or base_for) and against),
+    }
+
+
+def _uniq(items):
+    seen, out = set(), []
+    for x in items:
+        if x["text"] not in seen:
+            seen.add(x["text"])
+            out.append(x)
+    return out
+
+
+# ------------------------------------------------------------------ Beschreibung der Umgebung
+def station_text(o, cfg):
+    """(Stufe, Wort, Text) fuer einen Nachbarplatz"""
+    lv = ml.level_of(o["vis"], o["base"], cfg)
+    fg = any(t in o["wx"] for t in ("FG", "FZFG", "BCFG", "MIFG", "PRFG"))
+    if fg or (o["fog"] and o["vis"] is not None and o["vis"] < 1.0):
+        word = "Nebel"
+    elif o["fog"]:
+        word = "Dunst"
+    elif o["base"] < cfg["platzrunde"]["gelb"]["basis_agl_ft"]:
+        word = "tiefe Wolken"
+    elif lv >= 1:
+        word = "eingeschränkt"
+    else:
+        word = "offen"
+    parts = []
+    if o["base_agl"] < NONE_FT:
+        parts.append(f"Basis {int(o['base_agl'])} ft AGL")
+    if o["vis"] is not None:
+        parts.append(f"Sicht {o['vis']:.1f} km")
+    if o["wx"]:
+        parts.append(o["wx"])
+    return lv, word, ", ".join(parts)
+
+
+def comparison(ctx, jetzt):
+    """Vergleichszeile 'Memmingen: Nebel · Bad Woerishofen (geschaetzt): offen' samt Gruenden."""
+    cfg = ctx["cfg"]
+    umg = []
+    for o in ctx["obs"]:
+        if not o["in_filter"]:
+            continue
+        lv, word, txt = station_text(o, cfg)
+        umg.append({"ic": o["ic"], "name": o["name"], "km": o["km"], "stufe": lv, "wort": word, "text": txt, "alter_min": o["age"],
+                    "base_ednh_ft": None if o["base"] >= NONE_FT else o["base"]})
+    worst = max((u["stufe"] for u in umg), default=None)
+    zu = [u for u in umg if u["stufe"] >= 1]
+    ed = ["offen", "eingeschränkt", "zu", "Nacht"][jetzt["level"]]
+    if jetzt["level"] in (1, 2) and zu and not jetzt.get("lokal", {}).get("fuer") and not jetzt.get("lokal", {}).get("gegen"):
+        ed = "unklar" if jetzt["level"] == 1 else ed
+    near = umg[0] if umg else None
+    if not near:
+        zeile = f"Keine aktuellen Nachbar-METAR · Bad Wörishofen (geschätzt): {ed}"
+    elif len(zu) >= 2:
+        words = sorted({u["wort"] for u in zu})
+        zeile = f"Umgebung ({', '.join(u['name'] for u in zu)}): {'/'.join(words)} · Bad Wörishofen (geschätzt): {ed}"
+    else:
+        shown = zu[0] if zu else near
+        zeile = f"{shown['name']}: {shown['wort']} · Bad Wörishofen (geschätzt): {ed}"
+    return {"zeile": zeile, "umgebung": umg, "umgebung_schlechtester": worst,
+            "ednh": {"stufe": jetzt["level"], "wort": ed, "sicherheit": jetzt["sicherheit"], "begruendung": jetzt["begruendung"]}}
+
+
+# ------------------------------------------------------------------ Gesamtbewertung
+def build(ctx):
+    """ctx -> {'stunden': [...], 'jetzt': {...}, 'tage': [...], 'vergleich': {...}, 'lokal': {...}}"""
+    cfg, now = ctx["cfg"], ctx["now"]
+    nc, kl = cfg["nowcast"], cfg["klassen"]
+    t0 = floor_hour(now)
+    obs, agg = ctx["obs"], ctx["agg"]
+
+    ev = local_evidence(ctx)
+    pts, why_diss = dissolution(ctx)
+    fast = pts >= cfg["aufloesung"]["punkte_schnell"]
+    b_rate = nc["basis_anstieg_aufloesung_ft_pro_h"] if fast else nc["basis_anstieg_ft_pro_h"]
+    v_rate = nc["sicht_anstieg_aufloesung_km_pro_h"] if fast else nc["sicht_anstieg_km_pro_h"]
+    # Deckel = schlechtester naher Platz (konservativ). Gemischte Lage (nur ein Teil schlecht) und keine Evidenz fuer
+    # "EDNH zu": hoechstens gelb ("Umgebung eingeschraenkt, EDNH unklar"); eindeutige Lage (>= 75 % rot): voll.
+    cap_b0, cap_v0 = agg.get("base_cap"), agg.get("vis_cap")
+    full = (agg["n"] >= 3 and agg["n_rot"] / agg["n"] >= 0.75) or bool(ev["gegen"])
+    gy = cfg["platzrunde"]["gelb"]
+    if not full:
+        if cap_b0 is not None:
+            cap_b0 = max(cap_b0, gy["basis_agl_ft"])
+        if cap_v0 is not None:
+            cap_v0 = max(cap_v0, gy["sicht_km"])
+    obs_level = ml.level_of(cap_v0, cap_b0, cfg) if (cap_v0 is not None or cap_b0 is not None) else None
+    n_agree = sum(1 for lv in agg["stufen"].values() if obs_level is not None and lv == obs_level)
+    obs_gut = obs_level == 0 and agg["n"] >= 2
+
+    extra_caps = {"vis": [], "base": []}
+    for kind, val, src in ev["caps"]:
+        if val is not None:
+            extra_caps[kind].append((val, src))
+
+    # Deckel aus der Umgebung nur, wenn keine lokale Evidenz sie aufhebt
+    use_cap_b = None if ev["base_gate"] else cap_b0
+    use_cap_v = None if ev["vis_gate"] else cap_v0
+
+    # Anheben (Prognose zu schlecht, Beobachtung belegt Besserung): nur mit >= N uebereinstimmenden Plaetzen UND lokaler Evidenz
+    can_raise = obs_gut and n_agree >= nc["anheben_erlaubt_ab_uebereinstimmung"] and (ev["vis_gate"] or ev["base_gate"] or agg["n"] >= 3) and not ev["gegen"]
+
+    def p_model(k):
+        b = ctx["model"]["base"].get(k)
+        bd0 = rt.Dist.from_samples(b, kl["basis_ft"]) if b else None
+        vd0 = (ctx.get("vis") or {}).get(k)
+        g = cfg["platzrunde"]["gruen"]
+        return (bd0.p_ge(g["basis_agl_ft"]) if bd0 else 0.0) * (vd0.p_ge(g["sicht_km"]) if vd0 else 0.0)
+
+    pm0 = p_model(iso(t0))
+    if pm0 >= 0.5:
+        can_raise = False        # Modell stimmt jetzt mit der Beobachtung ueberein: nichts anzuheben (und nie einen Nebelbeginn wegmischen)
+
+    w_by_day = {}
+    hours = []
+    model = ctx["model"]
+    lead_max = max(0, int((max((parse_iso(k) for k in model["base"]), default=t0) - t0).total_seconds() // 3600))
+    lead_max = min(lead_max, 120)
+    taf = ctx.get("taf") or {}
+    metas = ml.station_meta(cfg)
+    for lead in range(0, lead_max + 1):
+        t = t0 + timedelta(hours=lead)
+        k = iso(t)
+        day = t.astimezone(BERLIN).date()
+        if day not in w_by_day:
+            w_by_day[day] = day_window(day, cfg["platz"]["lat"], cfg["platz"]["lon"], cfg["tag"]["sonnenhoehe_grad"])
+        night = _night(t, w_by_day[day])
+        samples = model["base"].get(k)
+        bd = rt.Dist.from_samples(samples, kl["basis_ft"]) if samples and sum(1 for s in samples if s is not None) >= max(3, len(samples) // 2) else None
+        vd = (ctx.get("vis") or {}).get(k)
+        qb = "ICON-D2" if lead <= 48 else "ICON-EU"
+        qv = ctx.get("vis_quelle", "Kalibrierung")
+        blockers, konflikt = [], []
+        if model.get("alter_h") is not None and model["alter_h"] > cfg["betrieb"]["max_alter_modell_h"]:
+            blockers.append(f"Modelldaten veraltet (Lauf {model['alter_h']:.0f} h alt)")
+        if model.get("incomplete"):
+            blockers.append("ICON-Daten unvollständig")
+        if lead <= nc["max_stunden"] and agg["n"] == 0:
+            blockers.append("keine aktuellen METAR der Nachbarplätze")
+        # Deckel
+        cb = cv = None
+        if lead <= nc["max_stunden"]:
+            cb = cap_at(use_cap_b, lead, b_rate, nc["halte_stunden"])
+            cv = cap_at(use_cap_v, lead, v_rate, nc["halte_stunden"])
+            for val, _ in extra_caps["base"]:
+                cb = val if cb is None else min(cb, cap_at(val, lead, b_rate, 3))
+            for val, _ in extra_caps["vis"]:
+                cv = val if cv is None else min(cv, cap_at(val, lead, v_rate, 3))
+            if bd is not None and cb is not None:
+                bd = bd.cap(cb)
+            if vd is not None and cv is not None:
+                vd = vd.cap(cv)
+            if can_raise and lead <= 2 and p_model(k) <= pm0 + 0.1:
+                w = (0.7, 0.4, 0.15)[lead]
+                if bd is not None and agg.get("base_median") is not None:
+                    bd = rt.Dist.point(min(agg["base_median"], 5000), kl["basis_ft"]).mix(bd, w) if True else bd
+                if vd is not None and agg.get("vis_median") is not None:
+                    vd = rt.Dist.point(agg["vis_median"], kl["sicht_km"]).mix(vd, w)
+        # TAF: erwartet ein naher Platz rot -> kein Gruen
+        if lead <= 18:
+            for ic, tf in taf.items():
+                m = metas.get(ic)
+                if not m or m["km"] > 40:
+                    continue
+                if _taf_level(tf, (t + timedelta(minutes=30)).timestamp(), cfg, ic, True) == 2:
+                    konflikt.append(f"TAF {ic} erwartet für diese Stunde Sicht/Basis unter Minimum")
+                    break
+        # Widerspruch lokaler Quellen untereinander (z. B. Webcam klar, Satellit Wolke)
+        if lead <= 3 and ev["widerspruch"]:
+            konflikt.append("lokale Quellen widersprechen sich: " + "; ".join(a["text"] for a in ev["gegen"]))
+        # Modell zeigt tief/Nebel, lokale Evidenz sagt offen
+        wind = None
+        om = (ctx.get("om") or {}).get(k)
+        pp = None
+        if om:
+            wind = rt.wind_probs(cfg, om.get("wind_speed_10m"), om.get("wind_gusts_10m"), om.get("wind_direction_10m"), (ctx.get("ens") or {}).get(k))
+            pp = om.get("precipitation_probability")
+        h = {"t": t, "lead": lead, "base": bd, "vis": vd, "wind": wind, "pp": pp, "night": night, "konflikt": konflikt, "blocker": blockers,
+             "belegt_ok": lead <= 1 and n_agree >= 2 and not ev["widerspruch"], "quelle_base": qb, "quelle_vis": qv}
+        out = rt.rate_hour(cfg, h)
+        if out["sicherheit"] == "belegt" and obs_level is not None and out["level"] != obs_level and not (ev["vis_gate"] and ev["base_gate"]):
+            out["sicherheit"] = "wahrscheinlich"
+        if out["level"] == 0 and lead <= 1 and can_raise:
+            out["sicherheit"] = "wahrscheinlich" if out["sicherheit"] == "belegt" else out["sicherheit"]
+        out["deckel_basis_ft"] = None if cb is None else int(round(cb))
+        out["deckel_sicht_km"] = None if cv is None else round(cv, 1)
+        out["_t"] = t
+        hours.append(out)
+
+    jetzt = dict(hours[0]) if hours else {}
+    jetzt.pop("_t", None)
+    pos, neg = [], []
+    if agg["n"]:
+        pos.append(f"{agg['n']} Nachbar-METAR im Filter ({', '.join(agg['ids'])}), Basis auf EDNH umgerechnet")
+    for f in ev["fuer"]:
+        pos.append(f["text"])
+    for a in ev["gegen"]:
+        neg.append(a["text"])
+    for n in ev["hinweise"]:
+        pos.append(n)
+    if why_diss:
+        pos.append("Auflösung: " + ", ".join(why_diss))
+    elif obs_level is not None and obs_level >= 1:
+        neg.append("keine Anzeichen für baldige Auflösung")
+    jetzt["begruendung_gegen"], jetzt["begruendung_fuer"] = neg, pos
+    jetzt["begruendung"] = [g["text"] for g in jetzt.get("grund", [])] + neg + pos
+    jetzt["lokal"] = {"sicht_besser": ev["vis_gate"], "basis_besser": ev["base_gate"], "fuer": [f["text"] for f in ev["fuer"]], "gegen": [a["text"] for a in ev["gegen"]]}
+    if obs_level is not None and obs_level >= 1 and not (ev["vis_gate"] and ev["base_gate"]) and jetzt.get("level") in (1, 2):
+        jetzt["begruendung_gegen"].insert(0, "Umgebung eingeschränkt/geschlossen, EDNH-Lage ohne lokale Evidenz unklar → vorsichtig bewertet")
+        jetzt["begruendung"].insert(0, jetzt["begruendung_gegen"][0])
+    vergleich = comparison({**ctx, "agg": agg}, jetzt) if hours else None
+    wins = rt.compute_windows(hours, now, cfg)
+    for w in wins:
+        w["stufe"] = rt.day_level(w)
+    for h in hours:
+        h.pop("_t", None)
+    bw = {d.isoformat(): [iso(v[0]), iso(v[1])] if v else None for d, v in w_by_day.items()}
+    return {"stunden": hours, "jetzt": jetzt, "tage": wins, "vergleich": vergleich, "bcmt_ecet": bw,
+            "obs_stufe": obs_level, "aufloesung": {"punkte": pts, "schnell": fast, "gruende": why_diss},
+            "deckel": {"basis_ft": None if cap_b0 is None else round(cap_b0), "sicht_km": None if cap_v0 is None else round(cap_v0, 1),
+                       "basis_aufgehoben": ev["base_gate"], "sicht_aufgehoben": ev["vis_gate"], "angehoben": bool(can_raise)}}
+
+
+def _night(t, win):
+    from fwutil import night_state
+    return night_state(t, None, win)

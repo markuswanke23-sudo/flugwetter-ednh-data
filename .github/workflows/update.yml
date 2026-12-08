@@ -8,7 +8,6 @@ on:
 permissions:
   contents: write
 # Gleichzeitige Starts (Cron + Worker + manuell) laufen nacheinander, nie parallel.
-# Wartende Starts werden von GitHub zu einem zusammengefasst.
 concurrency:
   group: update
   cancel-in-progress: false
@@ -21,16 +20,25 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install eccodes numpy
+          cache: pip
+          cache-dependency-path: requirements.txt
+      - run: pip install -r requirements.txt
+      - name: Tests (Bewertungslogik)
+        run: |
+          pip install pytest
+          [ -d tests ] && python -m pytest -q tests || echo "keine Tests im Datenrepo"
       - name: Daten berechnen
         id: calc
+        # Exit-Code: 0 ok, 2 kritische Quelle mehrfach ausgefallen (Datei trotzdem geschrieben), 1 nichts geschrieben.
+        # continue-on-error: Ergebnis wird auch bei Code 2 committed, der Lauf danach aber als fehlgeschlagen gemeldet.
         run: python dwd_icond2.py .
-        continue-on-error: true      # JSON trotzdem committen, Lauf danach als fehlgeschlagen melden
+        continue-on-error: true
       - name: Aenderungen speichern
+        if: always()
         run: |
           git config user.name "icond2-bot"
           git config user.email "icond2-bot@users.noreply.github.com"
-          git add -A *.json
+          git add -A .
           if git diff --cached --quiet; then echo "keine Aenderung"; exit 0; fi
           git commit -m "ICON-D2 Update"
           for i in 1 2 3; do

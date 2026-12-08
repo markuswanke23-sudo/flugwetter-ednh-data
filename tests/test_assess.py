@@ -1,0 +1,171 @@
+"""Nowcast und Gesamtbewertung: der Fall vom 08.12.2026, 'Umgebung Nebel / EDNH offen', Nacht, Modell-Wächter-Faelle."""
+from datetime import datetime, timedelta, timezone
+
+import assess
+import fixtures as fx
+from fixtures import CFG, NOW, make_ctx, m
+from fwutil import floor_hour, iso
+
+
+def levels(res, n=8):
+    return [h["level"] for h in res["stunden"][:n]]
+
+
+def test_heute_alle_vier_plaetze_ovc_br_nicht_gruen():
+    """OVC002-005 + BR an allen vier Nachbarplaetzen; Modell sagt faelschlich 'keine Basis' und Sicht >10 km (heutiger Fall)."""
+    res = assess.build(make_ctx(NOW))
+    assert res["jetzt"]["level"] != 0
+    assert res["jetzt"]["level"] == 2                       # alle Plaetze rot -> rot, nicht nur gelb
+    # Deckel haelt mehrere Stunden, ein Sprung auf Gruen in der ersten Stunde ist ausgeschlossen
+    assert all(h["level"] != 0 for h in res["stunden"][:4])
+    assert res["deckel"]["basis_ft"] is not None and res["deckel"]["basis_ft"] < 500
+
+
+def test_deckel_steigt_nur_allmaehlich():
+    res = assess.build(make_ctx(NOW, n=16))
+    p = [h["p_gruen"] for h in res["stunden"][:12] if h["nacht"] == "tag"]
+    assert p == sorted(p)                                   # nie sprunghaft fallend, steigt monoton
+    first_green = next((h["lead_h"] for h in res["stunden"] if h["level"] == 0), None)
+    assert first_green is None or first_green >= 4          # nicht vor Haltezeit + Rampe
+
+
+def test_wuechter_greift_auch_wenn_modell_jetzt_schon_zu_gut_ist():
+    """Review Nr. 1/2: Modell jetzt ueber 1000 ft -> der alte Waechter deckelte nichts. Jetzt: Deckel immer aktiv."""
+    ctx = make_ctx(NOW, base_ft=2500)
+    res = assess.build(ctx)
+    assert res["jetzt"]["level"] == 2
+    assert res["stunden"][1]["level"] == 2
+
+
+def test_beobachtung_gut_modell_nebel_setzt_ein_bleibt_rot():
+    """Review Nr. 8: Abendnebel setzt ein (Modell <1 km in +1 h), Beobachtung jetzt 10 km: nie 'zu gut' mischen."""
+    now = datetime(2026, 12, 8, 15, 30, tzinfo=timezone.utc)
+    good = [m(ic, "1520", 6.2, [("FEW", 4000)], "", 2, 0) for ic in ("EDJA", "ETSL", "EDMA", "ETHL")]
+    ctx = make_ctx(now, good, base_ft=9999, vis_p=lambda i: (0, 0, 0, 0, 0, 1.0) if i == 0 else (1.0, 0, 0, 0, 0, 0), n=6)
+    res = assess.build(ctx)
+    assert res["stunden"][1]["level"] == 2
+    assert res["stunden"][1]["p_gruen"] <= 0.05
+
+
+def test_offen_belegt_wenn_alle_gut():
+    now = datetime(2026, 12, 8, 10, 50, tzinfo=timezone.utc)
+    ctx = make_ctx(now, fx.CLEAR_DAY, n=4)
+    res = assess.build(ctx)
+    assert res["jetzt"]["level"] == 0
+    assert res["jetzt"]["sicherheit"] in ("belegt", "wahrscheinlich")
+
+
+def test_nacht_ist_nie_gruen():
+    now = datetime(2026, 12, 8, 19, 30, tzinfo=timezone.utc)
+    ctx = make_ctx(now, [m(ic, "1920", 6.2, [], "", 1, 0) for ic in ("EDJA", "ETSL", "EDMA", "ETHL")], n=6)
+    res = assess.build(ctx)
+    assert res["jetzt"]["level"] == 3 and all(h["level"] == 3 for h in res["stunden"])
+
+
+def test_ecet_stunde_wird_nicht_als_tag_gezaehlt():
+    """Review Nr. 11: ECET 16:01Z, die Stunde 16-17Z ist Teilstunde (max. gelb), 15-16Z noch Tag."""
+    now = datetime(2026, 12, 8, 14, 10, tzinfo=timezone.utc)
+    ctx = make_ctx(now, [m(ic, "1350", 6.2, [("FEW", 4000)], "", 4, 0) for ic in ("EDJA", "ETSL", "EDMA", "ETHL")], n=5)
+    res = assess.build(ctx)
+    by = {h["t"][11:13]: h for h in res["stunden"]}
+    assert by["15"]["nacht"] == "tag" and by["16"]["nacht"] == "teil" and by["17"]["nacht"] == "dunkel"
+    assert by["16"]["level"] == 1 and by["17"]["level"] == 3
+
+
+def test_fehlende_modelldaten_gelb_nie_gruen():
+    """Review Nr. 5/10: kein ICON-D2 -> 'Basis unbekannt' = gelb"""
+    now = datetime(2026, 12, 8, 10, 50, tzinfo=timezone.utc)
+    ctx = make_ctx(now, fx.CLEAR_DAY, n=4)
+    ctx["model"]["base"] = {k: None for k in ctx["model"]["base"]}
+    res = assess.build(ctx) if ctx["model"]["base"] else None
+    assert res["jetzt"]["level"] == 1
+    assert any("Basis unbekannt" in g["text"] for g in res["jetzt"]["grund"])
+
+
+def test_veraltete_modelldaten_nie_gruen():
+    now = datetime(2026, 12, 8, 10, 50, tzinfo=timezone.utc)
+    res = assess.build(make_ctx(now, fx.CLEAR_DAY, n=4, age_model_h=9))
+    assert res["jetzt"]["level"] == 1 and res["jetzt"]["sicherheit"] == "unklar"
+
+
+def test_keine_metar_nie_gruen_in_den_ersten_stunden():
+    now = datetime(2026, 12, 8, 10, 50, tzinfo=timezone.utc)
+    res = assess.build(make_ctx(now, [], n=4))
+    assert res["jetzt"]["level"] == 1
+
+
+# ---- "Memmingen Nebel / Bad Woerishofen offen"
+MEM_FOG = [
+    m("EDJA", "1050", 0.5, [("VV", 100)], "FG", 1, 1, "EDJA 101050Z 22003KT 0800 FG VV001 01/01 Q1030"),
+    m("ETSL", "1050", 6.2, [("FEW", 4000)], "", 3, 0), m("EDMA", "1050", 6.2, [("SCT", 4500)], "", 3, 0), m("ETHL", "1050", 6.2, [], "", 3, 0),
+]
+
+
+def test_umgebung_nebel_ohne_evidenz_ist_nie_gruen_sondern_gelb_unklar():
+    now = datetime(2026, 12, 8, 10, 50, tzinfo=timezone.utc)
+    res = assess.build(make_ctx(now, MEM_FOG, n=6))
+    assert res["jetzt"]["level"] == 1
+    assert res["jetzt"]["sicherheit"] in ("unklar", "wahrscheinlich")
+    assert "unklar" in res["vergleich"]["zeile"] and "Memmingen" in res["vergleich"]["zeile"]
+
+
+def test_umgebung_nebel_mit_webcam_und_satellit_ist_gruen_mit_begruendung():
+    now = datetime(2026, 12, 8, 10, 50, tzinfo=timezone.utc)
+    webcam = {"tag": True, "sicht_klasse": ">8", "konfidenz": "hoch", "ref_ok": True, "alter_min": 4, "blauer_himmel": False}
+    sat = {"alter_min": 12, "pixel": {"EDNH": {"wolke": False}, "EDJA": {"wolke": True, "top_m": 900}}}
+    res = assess.build(make_ctx(now, MEM_FOG, n=6, extra={"webcam": webcam, "sat": sat}))
+    j = res["jetzt"]
+    assert j["level"] == 0 and j["sicherheit"] in ("wahrscheinlich", "belegt")
+    assert any("Webcam" in t for t in j["begruendung"]) and any("Satellit" in t for t in j["begruendung"])
+    assert res["vergleich"]["zeile"].startswith("Memmingen: Nebel") and res["vergleich"]["zeile"].endswith("offen")
+
+
+def test_nur_webcam_klar_reicht_nicht_fuer_die_basis():
+    """Webcam allein hebt den Sichtdeckel, aber nicht den Basisdeckel (Hochnebel unter 1000 ft waere denkbar)."""
+    now = datetime(2026, 12, 8, 10, 50, tzinfo=timezone.utc)
+    fog = [m("EDJA", "1050", 0.5, [("OVC", 100)], "FG", 1, 1), m("ETSL", "1050", 6.2, [("FEW", 4000)]), m("EDMA", "1050", 6.2, []), m("ETHL", "1050", 6.2, [])]
+    webcam = {"tag": True, "sicht_klasse": ">8", "konfidenz": "mittel", "ref_ok": True, "alter_min": 4, "blauer_himmel": False}
+    res = assess.build(make_ctx(now, fog, n=6, extra={"webcam": webcam}))
+    assert res["jetzt"]["level"] != 0
+    assert res["deckel"]["sicht_aufgehoben"] and not res["deckel"]["basis_aufgehoben"]
+
+
+def test_webcam_sagt_nebel_obwohl_nachbarn_gut_kein_gruen():
+    now = datetime(2026, 12, 8, 10, 50, tzinfo=timezone.utc)
+    webcam = {"tag": True, "sicht_klasse": "<1", "konfidenz": "hoch", "ref_ok": True, "alter_min": 3}
+    res = assess.build(make_ctx(now, fx.CLEAR_DAY, n=4, extra={"webcam": webcam}))
+    assert res["jetzt"]["level"] == 2
+
+
+def test_widerspruch_lokaler_quellen_gelb():
+    now = datetime(2026, 12, 8, 10, 50, tzinfo=timezone.utc)
+    webcam = {"tag": True, "sicht_klasse": ">8", "konfidenz": "hoch", "ref_ok": True, "alter_min": 3}
+    sat = {"alter_min": 10, "pixel": {"EDNH": {"wolke": True, "top_m": 1200}}}
+    res = assess.build(make_ctx(now, fx.CLEAR_DAY, n=4, extra={"webcam": webcam, "sat": sat}))
+    assert res["jetzt"]["level"] in (1, 2)
+
+
+def test_feedback_nicht_moeglich_gewinnt():
+    now = datetime(2026, 12, 8, 10, 50, tzinfo=timezone.utc)
+    fb = [{"t": iso(now - timedelta(minutes=20)), "platzrunde": "nicht_moeglich"}]
+    res = assess.build(make_ctx(now, fx.CLEAR_DAY, n=4, extra={"feedback": fb}))
+    assert res["jetzt"]["level"] == 2
+
+
+def test_fenster_bleibt_zwischen_bcmt_und_ecet():
+    now = datetime(2026, 12, 9, 5, 0, tzinfo=timezone.utc)
+    good = [m(ic, "0450", 6.2, [("FEW", 4000)], "", 1, -3, day=9) for ic in ("EDJA", "ETSL", "EDMA", "ETHL")]
+    res = assess.build(make_ctx(now, good, n=14))
+    w = res["tage"][0]["gruen"]
+    assert w is not None
+    # BCMT ~06:20Z, ECET ~16:01Z: das Fenster beginnt fruehestens 07:00Z und endet spaetestens 16:00Z
+    assert w["von"][11:16] >= "07:00" and w["bis"][11:16] <= "16:00"
+
+
+def test_hoehenumrechnung_zaehlt():
+    """EDMA OVC005 (500 ft AGL, 157 m tiefer): EDNH liegt in der Wolke (Basis 0), nicht 500 ft."""
+    import metarlib as ml
+    o = ml.latest_per_station([m("EDMA", "0750", 4.97, [("OVC", 500)])], CFG, NOW.timestamp())[0]
+    assert o["base"] == 0
+    o2 = ml.latest_per_station([m("ETSL", "0720", 3.73, [("OVC", 400)])], CFG, NOW.timestamp())[0]
+    assert 150 <= o2["base"] <= 220

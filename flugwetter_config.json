@@ -1,0 +1,141 @@
+{
+  "version": 1,
+  "_hinweis": "Zentrale Konfiguration: alle Schwellen, Stationen, Radien, Gewichte. Aenderungen wirken in Pipeline, Webapp, HA und NAS gleichzeitig (Wird ins JSON gespiegelt).",
+
+  "platz": {
+    "icao": "EDNH", "name": "Bad Wörishofen",
+    "lat": 48.01, "lon": 10.60, "elev_m": 619,
+    "rwy_kurs": 83, "rwy_hinweis": "rechtweisend, laut Anleitung angenommen - gegen AIP pruefen"
+  },
+
+  "platzrunde": {
+    "_hinweis": "VOM FLUGLEHRER ZU BESTAETIGEN (Standardwerte).",
+    "vom_fluglehrer_bestaetigt": false,
+    "gruen": { "basis_agl_ft": 1500, "sicht_km": 5.0 },
+    "gelb":  { "basis_agl_ft": 1000, "sicht_km": 1.5 },
+    "wind": { "seitenwind_kt": 12, "boeen_kt": 22, "gelb_anteil_seitenwind": 0.75, "gelb_anteil_boeen": 0.8, "boe_diff_gelb_kt": 10 },
+    "niederschlag_gelb_pct": 50,
+    "teilstunde_max_stufe": "gelb"
+  },
+
+  "stufen": {
+    "_hinweis": "Entscheidungsregeln: Gruen nur bei hoher Wahrscheinlichkeit UND ohne Widerspruch der Quellen.",
+    "p_gruen_min": 0.70,
+    "p_nicht_rot_min": 0.50,
+    "p_belegt_min": 0.85,
+    "runde_p_ab_lead_h": 3,
+    "runde_p_schritt": 0.10
+  },
+
+  "klassen": {
+    "basis_ft": [500, 1000, 1500, 2000, 3000],
+    "sicht_km": [1.0, 2.0, 5.0, 8.0, 9.95],
+    "sicht_anzeige_km": [2.0, 5.0, 8.0],
+    "basis_keine_ft": 9999
+  },
+
+  "tag": { "sonnenhoehe_grad": -6.0, "_hinweis": "BCMT/ECET = buergerliche Daemmerung (-6 Grad)" },
+
+  "stationen": {
+    "_hinweis": "elev_m = Stationshoehe; METAR-Basen sind AGL und werden ueber MSL auf EDNH umgerechnet. gewicht: Zusatzfaktor auf 1/d^2.",
+    "radius_km": 60,
+    "dz_max_m": 200,
+    "max_alter_min": 90,
+    "metar": [
+      { "icao": "EDJA", "name": "Memmingen",       "lat": 47.989, "lon": 10.239, "elev_m": 633, "gewicht": 1.0 },
+      { "icao": "ETSL", "name": "Lechfeld",        "lat": 48.186, "lon": 10.861, "elev_m": 553, "gewicht": 1.0 },
+      { "icao": "EDMA", "name": "Augsburg",        "lat": 48.425, "lon": 10.932, "elev_m": 462, "gewicht": 1.0 },
+      { "icao": "ETHL", "name": "Laupheim",        "lat": 48.220, "lon": 9.910,  "elev_m": 538, "gewicht": 1.0 },
+      { "icao": "ETHA", "name": "Altenstadt",      "lat": 47.834, "lon": 10.867, "elev_m": 738, "gewicht": 0.7 },
+      { "icao": "EDMO", "name": "Oberpfaffenhofen","lat": 48.081, "lon": 11.283, "elev_m": 587, "gewicht": 0.5 }
+    ],
+    "anzeige_nur": [
+      { "icao": "EDNY", "name": "Friedrichshafen", "lat": 47.671, "lon": 9.511, "elev_m": 417 }
+    ],
+    "dwd": [
+      { "id": "02387", "name": "Buchloe",        "lat": 48.044, "lon": 10.738, "elev_m": 621.5, "rolle": "lokal",  "gewicht": 1.5 },
+      { "id": "15555", "name": "Kaufbeuren",     "lat": 47.876, "lon": 10.585, "elev_m": 815.0, "rolle": "hang",   "gewicht": 0.0 },
+      { "id": "02905", "name": "Lechfeld (DWD)", "lat": 48.185, "lon": 10.851, "elev_m": 550.0, "rolle": "umgebung","gewicht": 0.0 },
+      { "id": "02290", "name": "Hohenpeißenberg","lat": 47.801, "lon": 11.011, "elev_m": 977.2, "rolle": "berg",   "gewicht": 0.0 }
+    ]
+  },
+
+  "metar": { "hours": 6, "max_vis_km": 10.0 },
+
+  "kalibrierung": {
+    "_hinweis": "Sichtkalibrierung (logistische Regression auf Nachbar-METAR). Trefferquote niedrig und zu optimistisch in <2 km: Masse wird um 'pessimismus' eine Klasse nach unten geschoben.",
+    "stationen": ["EDJA", "ETSL", "EDMA", "ETHL"],
+    "trainings_tage": 14,
+    "pessimismus": 0.15,
+    "q_konservativ": 0.4
+  },
+
+  "nowcast": {
+    "_hinweis": "Beobachtungs-Deckel: Prognose darf nicht besser sein als die Beobachtung, bis Besserung belegt ist.",
+    "halte_stunden": 2,
+    "basis_anstieg_ft_pro_h": 400,
+    "basis_anstieg_aufloesung_ft_pro_h": 800,
+    "sicht_anstieg_km_pro_h": 1.0,
+    "sicht_anstieg_aufloesung_km_pro_h": 2.0,
+    "max_stunden": 12,
+    "anheben_erlaubt_ab_uebereinstimmung": 2,
+    "glaettung": "min_nachbar"
+  },
+
+  "aufloesung": {
+    "_hinweis": "Nebel-/Hochnebel-Aufloesung: Punkte fuer Strahlung, Wind, Spread-Trend, Beobachtungstrend",
+    "strahlung_w_m2_min": 150,
+    "wind_kt_min": 5,
+    "spread_trend_k_pro_h_min": 0.3,
+    "punkte_schnell": 3
+  },
+
+  "lokal": {
+    "_hinweis": "Lokal besser als Umgebung nur mit unabhaengiger Evidenz.",
+    "min_evidenz": 1,
+    "gelernt_min_n": 5,
+    "gelernt_min_anteil": 0.7,
+    "dwd_lokal_vis_km_min": 8.0
+  },
+
+  "webcam": {
+    "url": "https://flugplatz-bad-woerishofen.kassenvideo.de/webcam.jpg",
+    "tag_sonnenhoehe_grad_min": 3.0,
+    "tag_helligkeit_min": 60,
+    "ref_min_n": 10,
+    "ref_perzentil": 90,
+    "ref_max_tage": 30,
+    "klar_verhaeltnis_min": 0.85,
+    "stufen_verhaeltnis": [0.12, 0.25, 0.45, 0.70],
+    "beispiele_pro_tag": 3,
+    "beispiele_aufbewahren_tage": 7,
+    "beispiel_zeiten_lokal": ["09:30", "12:30", "15:30"],
+    "landmarken_datei": "webcam_landmarks.json"
+  },
+
+  "satellit": {
+    "produkt": "DWD/EUMETSAT CTH (Meteosat FCI IR10.5), nEU, 10 min",
+    "url": "https://opendata.dwd.de/weather/satellite/clouds/CTH/",
+    "max_alter_min": 45,
+    "wolke_opazitaet_min": 20,
+    "pixel_radius": 1
+  },
+
+  "fenster": { "p_methode": "geo_min_produkt", "max_tage": 5 },
+
+  "verifikation": {
+    "log_stunden": 12,
+    "log_tage": 30,
+    "falsch_gruen_ziel": 0.05,
+    "wahrheit_beob_alter_min": 40
+  },
+
+  "betrieb": {
+    "max_alter_stand_min": 90,
+    "max_alter_modell_h": 7,
+    "kritische_quellen": ["modell", "metar"],
+    "heartbeat_warn_min": 90
+  },
+
+  "dichtehoehe": { "gelb_ueber_platz_ft": 1500, "rot_ueber_platz_ft": 3000 }
+}
