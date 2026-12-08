@@ -24,7 +24,9 @@ DEFAULT_LANDMARKS = {
                  "Koordinaten sind Pixel im 1920x1080-Bild: [x0, y0, x1, y1]."),
     "bild": [1920, 1080],
     "fern": [
-        {"name": "Horizontband rechts (Kandidat: Ortschaft/Huegelkette)", "roi": [900, 400, 1920, 540], "entfernung_km": None, "bestaetigt": False}
+        {"name": "Waldrand links (nah)", "roi": [860, 400, 1060, 540], "entfernung_km": 0.635, "bestaetigt": True,
+         "quelle": "Angabe Betreiber 2026-12-08: ca. 635 m bis zum linken Rand des Waldes; ROI aus Nachtbild geschaetzt, bitte am Tagbild pruefen"},
+        {"name": "Horizontband rechts (Kandidat: Ortschaft/Huegelkette)", "roi": [1500, 400, 1920, 540], "entfernung_km": None, "bestaetigt": False}
     ],
     "himmel": {"roi": [900, 40, 1920, 380]},
     "maskiert": [{"name": "Hallenwand/Terrasse (nah)", "roi": [0, 0, 900, 1080]}],
@@ -151,7 +153,7 @@ def evaluate(cfg, now, outdir, klarluft, fetch_image=None):
     ratios, ok = [], False
     for i, z in enumerate(lm.get("fern", [])):
         ref, n = reference(hist[:-1], binkey, i, wc["ref_perzentil"], wc["ref_min_n"])
-        res["ref_n"] = n
+        res["ref_n"] = max(n, res.get("ref_n", 0))
         if ref and f.get(f"kante_{i}") is not None:
             ok = True
             ratios.append((f[f"kante_{i}"] / ref, z))
@@ -160,22 +162,43 @@ def evaluate(cfg, now, outdir, klarluft, fetch_image=None):
         with open(p, "w", encoding="utf-8") as fh:
             json.dump(hist, fh)
     if ok:
-        ratio, z = max(ratios, key=lambda r: r[0])        # bestes Ziel: sichtbar = Sicht mindestens so weit
-        res["verhaeltnis"] = round(ratio, 2)
-        if z.get("bestaetigt") and z.get("entfernung_km"):
-            v, vmin = vis_from_ratio(ratio, z["entfernung_km"])
-            v_km = vmin if v is None else v
-            res.update({"sicht_klasse": klass(v_km), "konfidenz": "mittel", "ziel_km": z["entfernung_km"], "absolut": True})
-            entry["sicht_klasse"] = res["sicht_klasse"]          # fuer Verifikation/Lernen (nur absolute Aussagen)
+        conf = [(r, z) for r, z in ratios if z.get("bestaetigt") and z.get("entfernung_km")]
+        if conf:
+            res.update(_claim(conf, wc))
+            if res.get("sicht_klasse"):
+                entry["sicht_klasse"] = res["sicht_klasse"]          # fuer Verifikation/Lernen (nur absolute Klassen)
         else:
             # ohne bestaetigte Landmarke nur relativ: schlechtes Verhaeltnis = schlecht, gutes Verhaeltnis zaehlt NICHT als Beleg
-            res["absolut"] = False
+            ratio = max(r for r, _ in ratios)
+            res.update({"verhaeltnis": round(ratio, 2), "absolut": False, "hinweis": "Landmarke nicht bestaetigt: nur relative Aussage"})
             if ratio < 0.3:
                 res.update({"sicht_klasse": "<2", "konfidenz": "niedrig"})
-            res["hinweis"] = "Landmarke nicht bestaetigt: nur relative Aussage"
     with open(p, "w", encoding="utf-8") as fh:
         json.dump(hist, fh)
     return res
+
+
+def _claim(conf, wc):
+    """Aussage aus bestaetigten Landmarken. Ein NAHES Ziel kann nur schlechte Sicht und eine Untergrenze belegen:
+    Ist der Kontrast kaum geschwaecht, ist die Sicht nur 'mindestens zuverlaessig_faktor x Entfernung' (Rauschen verhindert mehr).
+    Ergebnis: sicht_klasse (nur wenn belastbar) und/oder sicht_min_km (Untergrenze)."""
+    fac = wc.get("zuverlaessig_faktor", 5.0)
+    best = None
+    for ratio, z in conf:
+        d = z["entfernung_km"]
+        v_est, vmin = vis_from_ratio(ratio, d)
+        v_est = vmin if v_est is None else v_est
+        v_rel = fac * d
+        limit = v_est >= v_rel
+        v_claim = min(v_est, v_rel)
+        cand = {"verhaeltnis": round(ratio, 2), "absolut": True, "konfidenz": "mittel", "ziel_km": d, "ziel_name": z.get("name"),
+                "sicht_min_km": round(v_claim, 1), "nur_untergrenze": limit, "_rel": v_rel}
+        if not limit or v_rel >= 5.0:
+            cand["sicht_klasse"] = klass(v_claim)
+        if best is None or v_rel > best["_rel"]:
+            best = cand
+    best.pop("_rel")
+    return best
 
 
 def _fetch(wc):

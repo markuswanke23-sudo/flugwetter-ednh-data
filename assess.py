@@ -82,6 +82,7 @@ def local_evidence(ctx):
     cfg, now = ctx["cfg"], ctx["now"]
     lc = cfg["lokal"]
     vis_for, base_for, against, notes, caps = [], [], [], [], []
+    vis_floor = None
     wc = ctx.get("webcam")
     if wc:
         al = wc.get("alter_min")
@@ -93,7 +94,10 @@ def local_evidence(ctx):
             if wc.get("blauer_himmel"):
                 base_for.append({"quelle": "webcam", "text": f"Webcam: blauer Himmel sichtbar, keine tiefe Bewölkung ({al if al is not None else '?'} min alt)", "alter_min": al})
             k = wc.get("sicht_klasse")
-            if k and wc.get("absolut"):
+            if wc.get("absolut") and wc.get("nur_untergrenze") and wc.get("sicht_min_km"):
+                vis_floor = max(vis_floor or 0.0, wc["sicht_min_km"])
+                notes.append(f"Webcam: Ziel {wc.get('ziel_name') or ''} in {wc.get('ziel_km')} km klar erkennbar → Sicht mindestens ca. {wc['sicht_min_km']} km (Untergrenze, {al if al is not None else '?'} min alt); kein Beleg für ≥ 5 km")
+            elif k and wc.get("absolut"):
                 txt = f"Webcam: Fernsicht {k} km ({wc.get('konfidenz', 'mittel')}, Ziel {wc.get('ziel_km')} km, {al if al is not None else '?'} min alt)"
                 if k in (">8", "5-8"):
                     vis_for.append({"quelle": "webcam", "text": txt, "alter_min": al})
@@ -151,7 +155,7 @@ def local_evidence(ctx):
     return {
         "vis_gate": len(vis_for) >= lc["min_evidenz"] and not against_vis,
         "base_gate": len(base_for) >= lc["min_evidenz"] and not against_base,
-        "fuer": _uniq(vis_for + base_for), "gegen": against, "hinweise": notes, "caps": caps,
+        "fuer": _uniq(vis_for + base_for), "gegen": against, "hinweise": notes, "caps": caps, "vis_floor": vis_floor,
         "widerspruch": bool((vis_for or base_for) and against),
     }
 
@@ -225,7 +229,7 @@ def comparison(ctx, jetzt):
     elif sat:
         sat_o = {"alter_min": sat.get("alter_min"), "veraltet": True}
     wc = ctx.get("webcam") or {}
-    wc_o = {k: wc.get(k) for k in ("tag", "alter_min", "hinweis", "verhaeltnis", "sicht_klasse", "absolut", "blauer_himmel", "ref_n", "ref_ok") if k in wc} or None
+    wc_o = {k: wc.get(k) for k in ("tag", "alter_min", "hinweis", "verhaeltnis", "sicht_klasse", "absolut", "blauer_himmel", "ref_n", "ref_ok", "sicht_min_km", "nur_untergrenze", "ziel_km") if k in wc} or None
     return {"zeile": zeile, "umgebung": umg, "umgebung_schlechtester": worst, "dwd": dwd, "satellit": sat_o, "webcam": wc_o,
             "ednh": {"stufe": jetzt["level"], "wort": ed, "sicherheit": jetzt["sicherheit"], "begruendung": jetzt["begruendung"]}}
 
@@ -265,6 +269,8 @@ def build(ctx):
     # Deckel aus der Umgebung nur, wenn keine lokale Evidenz sie aufhebt
     use_cap_b = None if ev["base_gate"] else cap_b0
     use_cap_v = None if ev["vis_gate"] else cap_v0
+    if use_cap_v is not None and ev.get("vis_floor"):
+        use_cap_v = max(use_cap_v, ev["vis_floor"])            # Webcam belegt Untergrenze: Deckel steigt nur bis dorthin, nicht darueber
 
     # Anheben (Prognose zu schlecht, Beobachtung belegt Besserung): nur mit >= N uebereinstimmenden Plaetzen UND lokaler Evidenz
     can_raise = obs_gut and n_agree >= nc["anheben_erlaubt_ab_uebereinstimmung"] and (ev["vis_gate"] or ev["base_gate"] or agg["n"] >= 3) and not ev["gegen"]

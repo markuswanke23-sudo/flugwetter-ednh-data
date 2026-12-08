@@ -181,3 +181,34 @@ def test_wahrheit_prioritaet_und_fenster():
     assert learn.truth_at(t, fb, wh, CFG) == "zu"            # Rueckmeldung vor Webcam
     assert learn.truth_at(t, [], wh, CFG) == "offen"
     assert learn.truth_at(t, [{"t": "2026-12-08T11:00Z", "platzrunde": "moeglich"}], [], CFG) is None   # zu weit weg
+
+
+# ------------------------------------------------------------------ nahes Ziel (Waldrand 635 m)
+def test_nahes_ziel_klar_gibt_nur_untergrenze_keine_klasse_ueber_5km():
+    r = webcam._claim([(0.95, {"entfernung_km": 0.635, "name": "Waldrand"})], CFG["webcam"])
+    assert r["absolut"] and r["nur_untergrenze"] and r["sicht_min_km"] == 3.2
+    assert "sicht_klasse" not in r                         # kein Beleg fuer >= 5 km
+
+
+def test_nahes_ziel_stark_geschwaecht_gibt_schlechte_klasse():
+    r = webcam._claim([(0.05, {"entfernung_km": 0.635})], CFG["webcam"])       # T=0.05 -> V ~ 0.83 km
+    assert r["sicht_klasse"] == "<1" and not r["nur_untergrenze"]
+    r = webcam._claim([(0.3, {"entfernung_km": 0.635})], CFG["webcam"])        # V ~ 2.1 km
+    assert r["sicht_klasse"] == "2-5" and r["sicht_min_km"] < 3.2
+
+
+def test_fernes_ziel_darf_hohe_klasse_belegen():
+    r = webcam._claim([(0.95, {"entfernung_km": 6.0})], CFG["webcam"])
+    assert r["nur_untergrenze"] and r["sicht_klasse"] == ">8"                  # v_rel = 30 km
+
+
+def test_untergrenze_hebt_deckel_nur_bis_zur_untergrenze():
+    import assess
+    from datetime import datetime, timezone
+    now = datetime(2026, 12, 8, 10, 50, tzinfo=timezone.utc)
+    allfog = [fx.m(ic, "1050", 0.4, [("OVC", 100)], "FG", 1, 1) for ic in ("EDJA", "ETSL", "EDMA", "ETHL")]
+    base = assess.build(fx.make_ctx(now, allfog, n=4))
+    wc = {"tag": True, "ref_ok": True, "absolut": True, "nur_untergrenze": True, "sicht_min_km": 3.2, "ziel_km": 0.635, "ziel_name": "Waldrand", "alter_min": 3}
+    mit = assess.build(fx.make_ctx(now, allfog, n=4, extra={"webcam": wc}))
+    assert base["jetzt"]["level"] == 2                                          # alle Nachbarn Nebel -> rot
+    assert mit["jetzt"]["deckel_sicht_km"] <= 3.2 and mit["jetzt"]["level"] != 0   # nie Gruen durch die Untergrenze allein

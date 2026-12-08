@@ -115,6 +115,7 @@
     "beispiel_zeiten_lokal": ["09:30", "12:30", "15:30"],
     "landmarken_datei": "webcam_landmarks.json",
     "max_alter_min": 30,
+    "zuverlaessig_faktor": 5.0,
     "merkmale_aufbewahren_tage": 21
   },
 
