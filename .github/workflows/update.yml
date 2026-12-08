@@ -1,0 +1,26 @@
+name: ICON-D2 aktualisieren
+on:
+  schedule:
+    - cron: "10,40 * * * *"
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: update
+  cancel-in-progress: false
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install eccodes numpy
+      - run: python dwd_icond2.py icond2.json
+      - name: Aenderungen speichern
+        run: |
+          git config user.name "icond2-bot"
+          git config user.email "icond2-bot@users.noreply.github.com"
+          git add icond2.json
+          git diff --cached --quiet || (git commit -m "ICON-D2 Update" && git push)
