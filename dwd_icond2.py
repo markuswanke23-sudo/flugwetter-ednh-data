@@ -21,7 +21,9 @@ import numpy as np
 LAT, LON = 48.01, 10.60           # Flugplatz Bad Woerishofen
 BASE = "https://opendata.dwd.de/weather/nwp/v1/m/icon-d2/p/"
 STEPS = range(0, 49)              # ICON-D2: 0..48 h (Laeufe 00/03/06/... UTC)
-PARAMS = ["CEILING", "CLCL", "CLCM", "CLCH", "CLCT", "WW"]
+PARAMS = ["CEILING", "CLCL", "CLCM", "CLCH", "CLCT", "WW", "T_2M", "PS", "RELHUM_2M"]
+# unterste Modellschicht (Level 65, ca. 10 m ueber Grund): Wolkenwasser/-eis, Regen, Schnee [kg/kg]
+HYDRO = {"QC": "QC/lvt1/150/lv1/65", "QI": "QI/lvt1/150/lv1/65", "QR": "QR/lvt1/150/lv1/65", "QS": "QS/lvt1/150/lv1/65"}
 NO_CEIL = 9000.0                  # m: darueber = keine Wolkenuntergrenze (Fehlwert 9999)
 M2FT = 3.28084
 UA = {"User-Agent": "flugwetter-ednh/1.0"}
@@ -79,7 +81,7 @@ def hsurf(run, i):
 
 
 def point(param, run, step, i):
-    url = f"{BASE}{param}/r/{run}/s/PT{step:03d}H00M.grib2"
+    url = f"{BASE}{HYDRO.get(param, param)}/r/{run}/s/PT{step:03d}H00M.grib2"
     for _ in range(3):
         try:
             g = ec.codes_new_from_message(get(url))
@@ -91,6 +93,22 @@ def point(param, run, step, i):
     return None
 
 
+def visibility(val, s):
+    """Sicht aus den Hydrometeoren der untersten ICON-D2-Schicht (Kunkel 1984, Extinktion aus
+    Wolkenwasser, Eis, Regen, Schnee; Sicht = 3,912 / Extinktion). Ohne Hydrometeore: null = >= 20 km."""
+    t, ps = val.get(("T_2M", s)), val.get(("PS", s))
+    q = {k: val.get((k, s)) for k in HYDRO}
+    if t is None or ps is None or any(v is None for v in q.values()):
+        return None
+    rho = ps / (287.05 * t)                      # Luftdichte kg/m3
+    g = {k: max(0.0, v) * rho * 1000.0 for k, v in q.items()}   # g/m3
+    beta = (144.7 * g["QC"] ** 0.88 + 163.9 * g["QI"] + 2.24 * g["QR"] ** 0.75 + 10.4 * g["QS"] ** 0.78)
+    if beta <= 0:
+        return None
+    v = 3.912 / beta
+    return None if v >= 20 else round(v, 2)
+
+
 def main():
     out_path = sys.argv[1] if len(sys.argv) > 1 else "icond2.json"
     run = latest_run()
@@ -99,7 +117,7 @@ def main():
     run_iso = run.replace("%3A", ":")
     t0 = datetime.strptime(run_iso, "%Y-%m-%dT%H:%M").replace(tzinfo=timezone.utc)
 
-    jobs = [(p, s) for p in PARAMS for s in STEPS]
+    jobs = [(p, s) for p in PARAMS + list(HYDRO) for s in STEPS]
     with ThreadPoolExecutor(max_workers=8) as ex:
         res = list(ex.map(lambda ps: point(ps[0], run, ps[1], i), jobs))
     val = {(p, s): v for (p, s), v in zip(jobs, res)}
@@ -117,7 +135,9 @@ def main():
         for k, p in (("cl_low", "CLCL"), ("cl_mid", "CLCM"), ("cl_high", "CLCH"), ("cl_tot", "CLCT")):
             v = val[(p, s)]
             row[k] = None if v is None else round(v)
+        row["vis_km"] = visibility(val, s)
         w = val[("WW", s)]
+        rh = val.get(("RELHUM_2M", s)); row["rh"] = None if rh is None else round(rh)
         row["ww"] = None if w is None else int(round(w))
         hours.append(row)
 
