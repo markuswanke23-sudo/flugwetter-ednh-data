@@ -297,6 +297,10 @@ def rate_hour(cfg, h):
         "p_gruen": None if night == "dunkel" else pround(p_green, lead, cfg),
         "p_nicht_rot": None if night == "dunkel" else pround(p_nr, lead, cfg),
         "basis_klasse": bk, "sicht_klasse": vk,
+        # Einzelgroessen mit Wahrscheinlichkeit (gleiche Rundung wie p_gruen: ab +3 h in 10-%-Schritten)
+        "p_basis_ok": None if pbg is None or night == "dunkel" else pround(pbg, lead, cfg),
+        "p_sicht_ok": None if pvg is None or night == "dunkel" else pround(pvg, lead, cfg),
+        "p_wind_ok": None if pwg is None or night == "dunkel" else pround(pwg, lead, cfg),
         "grund": gruende, "quelle_basis": h.get("quelle_base"), "quelle_sicht": h.get("quelle_vis"),
     }
     if lead < st["runde_p_ab_lead_h"]:

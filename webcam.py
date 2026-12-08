@@ -146,8 +146,6 @@ def evaluate(cfg, now, outdir, klarluft, fetch_image=None):
     hist.append(entry)
     cut = iso(now - timedelta(days=wc.get("merkmale_aufbewahren_tage", 21)))
     hist = [h for h in hist if h["t"] >= cut]
-    with open(p, "w", encoding="utf-8") as fh:
-        json.dump(hist, fh)
     _examples(cfg, now, outdir, img)
 
     ratios, ok = [], False
@@ -158,6 +156,9 @@ def evaluate(cfg, now, outdir, klarluft, fetch_image=None):
             ok = True
             ratios.append((f[f"kante_{i}"] / ref, z))
     res["ref_ok"] = ok
+    if not ok:
+        with open(p, "w", encoding="utf-8") as fh:
+            json.dump(hist, fh)
     if ok:
         ratio, z = max(ratios, key=lambda r: r[0])        # bestes Ziel: sichtbar = Sicht mindestens so weit
         res["verhaeltnis"] = round(ratio, 2)
@@ -165,12 +166,15 @@ def evaluate(cfg, now, outdir, klarluft, fetch_image=None):
             v, vmin = vis_from_ratio(ratio, z["entfernung_km"])
             v_km = vmin if v is None else v
             res.update({"sicht_klasse": klass(v_km), "konfidenz": "mittel", "ziel_km": z["entfernung_km"], "absolut": True})
+            entry["sicht_klasse"] = res["sicht_klasse"]          # fuer Verifikation/Lernen (nur absolute Aussagen)
         else:
             # ohne bestaetigte Landmarke nur relativ: schlechtes Verhaeltnis = schlecht, gutes Verhaeltnis zaehlt NICHT als Beleg
             res["absolut"] = False
             if ratio < 0.3:
                 res.update({"sicht_klasse": "<2", "konfidenz": "niedrig"})
             res["hinweis"] = "Landmarke nicht bestaetigt: nur relative Aussage"
+    with open(p, "w", encoding="utf-8") as fh:
+        json.dump(hist, fh)
     return res
 
 

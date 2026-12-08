@@ -19,6 +19,7 @@ import dwdobs
 import feedback
 import fwconfig
 import iconmodel as im
+import learn
 import metarlib as ml
 import net
 import omdata
@@ -26,7 +27,7 @@ import rating as rt
 import satellite
 import visibility as vis
 import webcam
-from fwutil import floor_hour, iso, parse_iso
+from fwutil import floor_hour, iso, parse_iso, sun_elevation
 from net import log
 
 CFG = fwconfig.load()
@@ -190,29 +191,39 @@ def main():
     except Exception as e:  # noqa: BLE001
         log("Sichtprognose fehlgeschlagen:", e)
 
+    gelernt, lernstand = None, {}
+    try:
+        tag = sun_elevation(now, CFG["platz"]["lat"], CFG["platz"]["lon"]) > CFG["tag"]["sonnenhoehe_grad"]
+        gelernt, lernstand = learn.update(CFG, OUT, now, agg, fb, tag)
+    except Exception as e:  # noqa: BLE001
+        log("Lernen fehlgeschlagen:", e)
     ctx = {"cfg": CFG, "now": now, "obs": obs, "agg": agg, "obs_trend": trend, "model": model, "vis": {k: v[0] for k, v in vis_d.items()},
-           "vis_quelle": vis_quelle, "om": om, "ens": ens, "taf": tafs, "dwd": dwd, "sat": sat, "webcam": wcam, "feedback": fb, "gelernt": None}
+           "vis_quelle": vis_quelle, "om": om, "ens": ens, "taf": tafs, "dwd": dwd, "sat": sat, "webcam": wcam, "feedback": fb, "gelernt": gelernt}
     bew = assess.build(ctx)
     bew_full_hours = bew["stunden"]
 
     # ---- Altfelder (aeltere Karten-Versionen, z. B. HA auf dem NAS)
     hours_legacy, sicht_legacy = legacy_fields(d2, eu, t0, t0e, bew, vis_d, base_samples)
     bew["stunden"] = compact_hours(bew["stunden"])
+    bew["lernstand"] = lernstand
     bew["modelle"] = {"basis": "ICON-D2 bis +48 h, danach ICON-EU", "sicht": vis_quelle}
     flog = jload("forecast_log.json", [])
     try:
         import verify
-        verif = verify.run(OUT, CFG, obs, flog, now, bew)
+        verif = verify.run(OUT, CFG, obs, flog, now, bew, agg=agg, feedback=fb, cmp_now=omdata.fetch_models_compare(CFG))
     except Exception as e:  # noqa: BLE001
         log("Verifikation fehlgeschlagen:", e)
         verif = jload("verification.json", {})
     try:
         entry = {"issued": iso(now), "run": iso(t0), "hours": []}
         lg = {h["t"]: h for h in hours_legacy}
+        sl = {h["t"]: h for h in sicht_legacy}
         for h in bew["stunden"][: CFG["verifikation"]["log_stunden"] + 1]:
-            entry["hours"].append({"t": h["t"], "basis_ft": (lg.get(h["t"]) or {}).get("basis_ft"), "vis_km": h.get("sicht_km"), "level": h["level"],
-                                   "p_gruen": h.get("p_gruen"), "p_nicht_rot": h.get("p_nicht_rot")})
-        flog.append(entry)
+            b_ft = (lg.get(h["t"]) or {}).get("basis_ft")
+            entry["hours"].append({"t": h["t"], "basis_ft": None if b_ft is None else min(int(b_ft), 9999), "vis_km": (sl.get(h["t"]) or {}).get("vis_km"),
+                                   "level": h["level"], "p_gruen": h.get("p_gruen"), "p_nicht_rot": h.get("p_nicht_rot")})
+        if not any(e["issued"][:13] == entry["issued"][:13] for e in flog):          # eine Ausgabe je Stunde (Log bleibt klein)
+            flog.append(entry)
         cut = iso(now - timedelta(days=CFG["verifikation"]["log_tage"]))
         flog = [e for e in flog if e["issued"] >= cut]
         jsave("forecast_log.json", flog)
@@ -229,7 +240,7 @@ def main():
         "stunden": hours_legacy,
         "bewertung": {"version": 2, "erzeugt": iso(now), "vom_fluglehrer_zu_bestaetigen": not CFG["platzrunde"]["vom_fluglehrer_bestaetigt"],
                       "schwellen": {"platzrunde": CFG["platzrunde"], "stufen": CFG["stufen"], "platz": CFG["platz"], "dichtehoehe": CFG["dichtehoehe"]},
-                      "verifikation": {k: (verif or {}).get(k) for k in ("kennzahlen",)}, "heartbeat": hb, **bew},
+                      "verifikation": {k: (verif or {}).get(k) for k in ("kennzahlen", "modellvergleich")}, "heartbeat": hb, **bew},
     }
     jsave("icond2.json", doc)
     log("ok", iso(t0), "Stand", iso(now), "Stufe jetzt", bew["jetzt"]["level_name"], "Deckel", bew["deckel"], "Status", hb["status"])

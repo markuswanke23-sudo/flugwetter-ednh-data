@@ -193,3 +193,12 @@ def test_webcam_bild_zu_alt_wird_nicht_benutzt():
     webcam = {"tag": True, "sicht_klasse": ">8", "absolut": True, "ziel_km": 8, "ref_ok": True, "alter_min": 120, "blauer_himmel": True}
     res = assess.build(make_ctx(now, MEM_FOG, n=6, extra={"webcam": webcam}))
     assert res["jetzt"]["level"] != 0
+
+
+def test_stunde_hat_einzelwahrscheinlichkeiten():
+    now = datetime(2026, 12, 8, 10, 50, tzinfo=timezone.utc)
+    res = assess.build(make_ctx(now, CLEAR_DAY, n=4))
+    tag = [h for h in res["stunden"] if h["nacht"] == "tag"][0]
+    for k in ("p_basis_ok", "p_sicht_ok", "p_wind_ok", "p_gruen", "basis_klasse", "sicht_klasse"):
+        assert k in tag and tag[k] is not None
+    assert tag["p_gruen"] <= min(tag["p_basis_ok"], tag["p_sicht_ok"], tag["p_wind_ok"]) + 0.051     # Rundung ab +3 h: 10-%-Schritte

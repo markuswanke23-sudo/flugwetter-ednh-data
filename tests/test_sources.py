@@ -132,3 +132,52 @@ def test_feedback_titel():
     assert feedback.parse_title("FB platzrunde=kaputt") is None
     assert feedback.parse_title("Irgendwas anderes") is None
     assert feedback.parse_title("FB platzrunde=nicht_moeglich sicht=unsinn") == {"platzrunde": "nicht_moeglich"}
+
+
+# ------------------------------------------------------------------ Lernen
+def _agg(n_rot=1, n_gelb=0, vis_cap=0.8, fog=("EDJA",)):
+    return {"n": 4, "n_rot": n_rot, "n_gelb": n_gelb, "vis_cap": vis_cap, "fog": list(fog)}
+
+
+def test_lernen_ohne_wahrheit_bleibt_leer(tmp_path):
+    import learn
+    now = datetime(2026, 12, 8, 9, 0, tzinfo=timezone.utc)
+    g, st = learn.update(CFG, str(tmp_path), now, _agg(), [], True)
+    assert g is None and st["mit_wahrheit"] == 0 and st["schnappschuesse"] == 1
+
+
+def test_lernen_belastbar_erst_ab_min_n_und_anteil(tmp_path):
+    import learn
+    from datetime import timedelta
+    base = datetime(2026, 12, 1, 9, 0, tzinfo=timezone.utc)
+    fb = []
+    g = None
+    for i in range(6):                                       # 6 Tage, Umgebung Nebel; EDNH laut Pilot in 5 von 6 offen
+        t = base + timedelta(days=i)
+        fb.append({"t": webcam.iso(t), "platzrunde": "moeglich" if i != 3 else "nicht_moeglich"})
+        g, st = learn.update(CFG, str(tmp_path), t, _agg(), fb, True)
+        if i < 4:
+            assert g is None                                  # noch n < 5
+    assert g and g["ok"] and (g["k"], g["n"]) == (5, 6) and "5 von 6" in g["text"]
+
+
+def test_lernen_schwacher_anteil_gibt_nichts(tmp_path):
+    import learn
+    from datetime import timedelta
+    base = datetime(2026, 12, 1, 9, 0, tzinfo=timezone.utc)
+    fb = []
+    for i in range(8):
+        t = base + timedelta(days=i)
+        fb.append({"t": webcam.iso(t), "platzrunde": "moeglich" if i % 2 else "nicht_moeglich"})
+        g, st = learn.update(CFG, str(tmp_path), t, _agg(), fb, True)
+    assert g is None and st["lagen"]
+
+
+def test_wahrheit_prioritaet_und_fenster():
+    import learn
+    t = datetime(2026, 12, 8, 9, 0, tzinfo=timezone.utc)
+    fb = [{"t": "2026-12-08T09:30Z", "platzrunde": "nicht_moeglich"}]
+    wh = [{"t": "2026-12-08T09:05Z", "sicht_klasse": ">8"}]
+    assert learn.truth_at(t, fb, wh, CFG) == "zu"            # Rueckmeldung vor Webcam
+    assert learn.truth_at(t, [], wh, CFG) == "offen"
+    assert learn.truth_at(t, [{"t": "2026-12-08T11:00Z", "platzrunde": "moeglich"}], [], CFG) is None   # zu weit weg
