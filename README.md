@@ -9,7 +9,7 @@ Datei: `icond2.json`. Quelle: Deutscher Wetterdienst, opendata.dwd.de.
   kein grünes Flugfenster mehr).
 - Auslöser 1: GitHub-Cron `7,37 * * * *` (`.github/workflows/update.yml`).
 - Auslöser 2 (unabhängig): Cloudflare Worker alle 30 min, siehe [worker/README.md](worker/README.md).
-- `concurrency: update`: gleichzeitige Starts laufen nacheinander. `timeout-minutes: 25`.
+- `concurrency: update`: gleichzeitige Starts laufen nacheinander. `timeout-minutes: 45` (ein neuer Modelllauf braucht je nach DWD-Server 5-25 min).
 - `dwd_icond2.py` endet bei Fehlern (Modellabruf, ICON-EU, unbehandelte Ausnahme) mit Exit-Code 1; die JSON-Dateien
   werden trotzdem committet, der Lauf erscheint danach als fehlgeschlagen.
 
