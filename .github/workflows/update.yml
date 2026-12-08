@@ -17,7 +17,7 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install eccodes numpy
-      - run: python dwd_icond2.py icond2.json
+      - run: python dwd_icond2.py .
       - name: Aenderungen speichern
         run: |
           git config user.name "icond2-bot"
