@@ -1,0 +1,17 @@
+name = "flugwetter-ednh-trigger"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+workers_dev = true
+
+# Alle 30 Minuten (UTC). Bewusst :22/:52, versetzt zum GitHub-Cron (:07/:37).
+[triggers]
+crons = ["22,52 * * * *"]
+
+[vars]
+REPO = "markuswanke23-sudo/flugwetter-ednh-data"
+WORKFLOW = "update.yml"
+REF = "main"
+# Nur starten, wenn die Daten aelter sind als so viele Minuten (0 = immer starten)
+MIN_AGE_MIN = "20"
+
+# Secret (nie ins Repo):  npx wrangler secret put GITHUB_TOKEN

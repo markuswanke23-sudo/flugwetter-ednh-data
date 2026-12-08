@@ -1,27 +1,45 @@
 name: ICON-D2 aktualisieren
 on:
-  # Zeitplan: jeweils :20 und :50 (UTC)
+  # Zeitplan (UTC): :07 und :37, bewusst nicht auf :00/:20/:50 (dort ist GitHub stark ausgelastet
+  # und verwirft geplante Laeufe). Zweite, unabhaengige Ausloesung: Cloudflare Worker (worker/).
   schedule:
-    - cron: "20,50 * * * *"
+    - cron: "7,37 * * * *"
   workflow_dispatch:
 permissions:
   contents: write
+# Gleichzeitige Starts (Cron + Worker + manuell) laufen nacheinander, nie parallel.
+# Wartende Starts werden von GitHub zu einem zusammengefasst.
 concurrency:
   group: update
   cancel-in-progress: false
 jobs:
   update:
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
       - run: pip install eccodes numpy
-      - run: python dwd_icond2.py .
+      - name: Daten berechnen
+        id: calc
+        run: python dwd_icond2.py .
+        continue-on-error: true      # JSON trotzdem committen, Lauf danach als fehlgeschlagen melden
       - name: Aenderungen speichern
         run: |
           git config user.name "icond2-bot"
           git config user.email "icond2-bot@users.noreply.github.com"
           git add -A *.json
-          git diff --cached --quiet || (git commit -m "ICON-D2 Update" && git push)
+          if git diff --cached --quiet; then echo "keine Aenderung"; exit 0; fi
+          git commit -m "ICON-D2 Update"
+          for i in 1 2 3; do
+            git push && exit 0
+            git pull --rebase -X theirs origin "${GITHUB_REF_NAME}"
+          done
+          echo "::error::push fehlgeschlagen"; exit 1
+      - name: Fehlschlag melden
+        if: steps.calc.outcome == 'failure'
+        run: |
+          echo "::error::dwd_icond2.py ist fehlgeschlagen (siehe Schritt 'Daten berechnen')"
+          exit 1

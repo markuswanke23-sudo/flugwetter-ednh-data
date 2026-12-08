@@ -41,8 +41,16 @@ STATIONS = [("EDJA", 27.8, 633), ("ETSL", 22.2, 553), ("EDMA", 46.3, 462), ("ETH
 OUT = sys.argv[1] if len(sys.argv) > 1 else "."
 
 
+FAILS = []     # kritische Fehler -> Exit-Code != 0 (GitHub meldet den Lauf als fehlgeschlagen)
+
+
 def log(*a):
     print(*a, flush=True)
+
+
+def fail(msg):
+    FAILS.append(msg)
+    log("FEHLER:", msg)
 
 
 def get(url, timeout=90):
@@ -516,9 +524,9 @@ def main():
         else:
             log("Lauf unveraendert", run)
     except Exception as e:
-        log("Modellabruf fehlgeschlagen, nutze Cache:", e)
+        fail(f"Modellabruf fehlgeschlagen, nutze Cache: {e!r}")
     if not cache.get("model"):
-        log("kein Modell verfuegbar")
+        fail("kein Modell verfuegbar")
         return
     run_iso = cache["run"].replace("%3A", ":")
     t0 = datetime.strptime(run_iso, "%Y-%m-%dT%H:%M").replace(tzinfo=timezone.utc)
@@ -561,7 +569,7 @@ def main():
         eh, eu_lauf = eu_hours(t0 + timedelta(hours=STEPS[-1]))
         hours.extend(eh)
     except Exception as e:
-        log("ICON-EU-Teil fehlgeschlagen:", e)
+        fail(f"ICON-EU-Teil fehlgeschlagen: {e!r}")
 
     # ---- 6. Verifikation: Log der naechsten 6 h, Vergleich aktueller METAR gegen frueher abgegebene Prognosen
     vis_fc = om_vis()
@@ -593,8 +601,10 @@ def main():
     except Exception as e:
         log("Log fehlgeschlagen:", e)
 
+    gen = datetime.now(timezone.utc)      # Zeitpunkt des Schreibens (nach dem Modelllauf-Rechnen)
     doc = {
         "quelle": "DWD ICON-D2 (opendata.dwd.de)",
+        "generated_at": gen.strftime("%Y-%m-%dT%H:%M:%SZ"),   # UTC, von der Karte fuer "Stand/Alter" genutzt
         "lauf": iso(t0),
         "stand": iso(now),
         "eu_lauf": eu_lauf,
@@ -608,7 +618,7 @@ def main():
         "stunden": hours,
     }
     jsave("icond2.json", doc)
-    log("ok", iso(t0), "Stand", iso(now), "Waechter", guard_active, "METAR-Basis", obs_base)
+    log("ok", iso(t0), "Stand", doc["generated_at"], "Waechter", guard_active, "METAR-Basis", obs_base)
 
 
 def verify(obs, flog, now):
@@ -661,6 +671,12 @@ def verify(obs, flog, now):
 if __name__ == "__main__":
     try:
         main()
-    except Exception as e:  # Lauf nie abbrechen
-        log("Fehler im Lauf:", repr(e))
+    except Exception as e:
+        fail(f"unbehandelter Fehler im Lauf: {e!r}")
+    # Die JSON-Dateien werden trotzdem geschrieben (soweit moeglich); der Workflow committet sie und
+    # meldet den Lauf danach ueber den Exit-Code als fehlgeschlagen.
+    if FAILS:
+        for m in FAILS:
+            print(f"::error::{m}", flush=True)
+        sys.exit(1)
     sys.exit(0)

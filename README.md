@@ -2,3 +2,14 @@
 ICON-D2-Punktwerte (DWD Open Data) für den Flugplatz Bad Wörishofen (EDNH), alle 30 Minuten per GitHub Actions
 aktualisiert: Wolkenuntergrenze (CEILING), Bewölkung tief/mittel/hoch/gesamt, Wettercode.
 Datei: `icond2.json`. Quelle: Deutscher Wetterdienst, opendata.dwd.de.
+
+## Aktualisierung und Überwachung
+- `generated_at` (UTC, Sekunden) in `icond2.json` = Zeitpunkt des letzten erfolgreichen Schreibens. Karte (Webapp und
+  Home Assistant) zeigt "Stand: Datum, Uhrzeit, Alter": ab 90 min gelb, ab 180 min rot ("Daten veraltet, nicht verwenden",
+  kein grünes Flugfenster mehr).
+- Auslöser 1: GitHub-Cron `7,37 * * * *` (`.github/workflows/update.yml`).
+- Auslöser 2 (unabhängig): Cloudflare Worker alle 30 min, siehe [worker/README.md](worker/README.md).
+- `concurrency: update`: gleichzeitige Starts laufen nacheinander. `timeout-minutes: 25`.
+- `dwd_icond2.py` endet bei Fehlern (Modellabruf, ICON-EU, unbehandelte Ausnahme) mit Exit-Code 1; die JSON-Dateien
+  werden trotzdem committet, der Lauf erscheint danach als fehlgeschlagen.
+
