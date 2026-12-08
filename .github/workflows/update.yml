@@ -1,5 +1,6 @@
 name: ICON-D2 aktualisieren
 on:
+  # Zeitplan: jeweils :20 und :50 (UTC)
   schedule:
     - cron: "20,50 * * * *"
   workflow_dispatch:
