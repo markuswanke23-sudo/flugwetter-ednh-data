@@ -217,6 +217,7 @@ REP_DEF = [0.6, 1.5, 3.5, 6.5, 9.0, 10.0]                # Vertreterwert je Klas
 STN_XY = {"EDJA": (47.989, 10.239), "ETSL": (48.186, 10.861), "EDMA": (48.425, 10.932), "ETHL": (48.220, 9.910)}
 OM_VARS = "temperature_2m,dew_point_2m,relative_humidity_2m,wind_speed_10m,cloud_cover_low,shortwave_radiation,visibility"
 CAL_FILE = "calibration.json"
+NFEAT = 9
 TRAIN_DAYS = 14
 
 
@@ -229,10 +230,10 @@ def dclass(km):
     return "<2" if km < 2 else "2-5" if km < 5 else "5-8" if km < 8 else ">8"
 
 
-def feats(t2, td, rh, ws, cl, rad, hour):
+def feats(t2, td, rh, ws, cl, rad, hour, vis_km):
     sp = min(max(t2 - td, 0.0), 8.0)
     a = 2 * np.pi * hour / 24.0
-    return [sp, sp * sp / 8.0, rh / 100.0, min(ws, 40.0) / 10.0, cl / 100.0, min(rad, 800.0) / 400.0, float(np.sin(a)), float(np.cos(a))]
+    return [sp, sp * sp / 8.0, rh / 100.0, min(ws, 40.0) / 10.0, cl / 100.0, min(rad, 800.0) / 400.0, float(np.sin(a)), float(np.cos(a)), float(np.log(min(max(vis_km, 0.1), 30.0))) / 3.0]
 
 
 def om_rows(j):
@@ -244,7 +245,9 @@ def om_rows(j):
         if any(x is None for x in v):
             continue
         vis = h["visibility"][i]
-        out[t[:13]] = (feats(*v, int(t[11:13])), None if vis is None else vis / 1000.0)
+        if vis is None:
+            continue
+        out[t[:13]] = (feats(*v, int(t[11:13]), vis / 1000.0), vis / 1000.0)
     return out
 
 
@@ -367,8 +370,8 @@ def fit_calibration(now):
     mc = np.array([vclass(r["model_km"]) if r["model_km"] is not None else -1 for r in rows])
     q = quality(rows, P, reps, mc)
     model = fit_softmax(X, y)
-    cal = {"fit": iso(now), "klassen": CLASS_LAB, "rep_km": reps, "model": model, "qualitaet_cv14d": q,
-           "hinweis": "multinomiale logistische Regression (numpy); Ziel = METAR-Sichtklasse, Prediktoren: Taupunktabstand, rel. Feuchte, Wind, cloud_cover_low, Strahlung, Stunde"}
+    cal = {"fit": iso(now), "nfeat": NFEAT, "klassen": CLASS_LAB, "rep_km": reps, "model": model, "qualitaet_cv14d": q,
+           "hinweis": "multinomiale logistische Regression (numpy); Ziel = METAR-Sichtklasse, Prediktoren: Taupunktabstand, rel. Feuchte, Wind, cloud_cover_low, Strahlung, Stunde, Modellsicht (Open-Meteo)"}
     jsave(CAL_FILE, cal)
     cal["_rows"] = rows   # nur im Speicher (fuer Auswertung), nicht gespeichert
     cal["_P"] = P
@@ -378,7 +381,7 @@ def fit_calibration(now):
 def get_calibration(now):
     cal = jload(CAL_FILE, {})
     try:
-        if not cal.get("fit") or (now - datetime.strptime(cal["fit"], "%Y-%m-%dT%H:%MZ").replace(tzinfo=timezone.utc)) > timedelta(hours=23):
+        if not cal.get("fit") or cal.get("nfeat") != NFEAT or (now - datetime.strptime(cal["fit"], "%Y-%m-%dT%H:%MZ").replace(tzinfo=timezone.utc)) > timedelta(hours=23):
             log("fitte Sicht-Kalibrierung ...")
             cal = fit_calibration(now)
     except Exception as e:
