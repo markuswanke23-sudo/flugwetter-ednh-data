@@ -1,0 +1,134 @@
+"""Quellenmodule: Webcam-Merkmale, Koschmieder, Satelliten-Pixel, DWD-SYNOP-Parser."""
+import io
+import json
+from datetime import datetime, timezone
+
+import numpy as np
+import pytest
+
+import dwdobs
+import fixtures as fx
+import satellite
+import webcam
+from fixtures import CFG
+
+
+def _img(contrast, bright=170):
+    """Testbild 1920x1080: Himmel hell/blau, Fernband mit Streifen (Kantenanteil = contrast)."""
+    a = np.full((1080, 1920, 3), bright, np.uint8)
+    a[40:380, 900:, :] = (120, 160, 220)                 # blauer Himmel
+    band = np.tile(np.array([0, 1], np.uint8), (140, 510))[:, :1020]
+    a[400:540, 900:1920, :] = (bright + (band[..., None].astype(int) * 2 - 1) * int(contrast)).clip(0, 255).astype(np.uint8)
+    return a
+
+
+def test_kantendichte_sinkt_mit_kontrast():
+    lm = webcam.DEFAULT_LANDMARKS
+    klar, dunst = webcam.features(_img(40), lm), webcam.features(_img(8), lm)
+    assert klar["kante_0"] > 3 * dunst["kante_0"]
+    assert webcam.blue_sky(klar)
+
+
+def test_koschmieder():
+    v, vmin = webcam.vis_from_ratio(0.5, 8.0)          # T=0.5 in 8 km -> V = 3.912*8/0.693 = 45 km
+    assert round(v) == 45
+    v, vmin = webcam.vis_from_ratio(0.05, 8.0)         # T=0.05 -> V = 10.4 km
+    assert 10 < v < 11
+    v, vmin = webcam.vis_from_ratio(0.01, 4.0)         # sehr truebe -> ~3.4 km
+    assert v < 4
+    assert webcam.klass(0.5) == "<1" and webcam.klass(3) == "2-5" and webcam.klass(12) == ">8"
+
+
+def _evaluate(tmp_path, now, bright_fn, landmark_ok, ref_vals):
+    lm = json.loads(json.dumps(webcam.DEFAULT_LANDMARKS))
+    lm["fern"][0].update({"bestaetigt": landmark_ok, "entfernung_km": 6.0 if landmark_ok else None})
+    (tmp_path / CFG["webcam"]["landmarken_datei"]).write_text(json.dumps(lm), encoding="utf-8")
+    el = webcam.sun_elevation(now, CFG["platz"]["lat"], CFG["platz"]["lon"])
+    hist = [{"t": "2026-12-01T10:00Z", "bin": webcam.sun_bin(el), "sha": f"x{i}", "klarluft": True, "kante_0": v} for i, v in enumerate(ref_vals)]
+    (tmp_path / "webcam_features.json").write_text(json.dumps(hist), encoding="utf-8")
+    from PIL import Image
+    buf = io.BytesIO()
+    Image.fromarray(bright_fn()).save(buf, "JPEG", quality=95)
+    return webcam.evaluate(CFG, now, str(tmp_path), klarluft=False, fetch_image=lambda wc: (buf.getvalue(), now))
+
+
+NOON = datetime(2026, 12, 8, 11, 0, tzinfo=timezone.utc)
+
+
+def test_webcam_nachts_keine_auswertung(tmp_path):
+    r = webcam.evaluate(CFG, datetime(2026, 12, 8, 21, 0, tzinfo=timezone.utc), str(tmp_path), False, fetch_image=lambda wc: (_ for _ in ()).throw(AssertionError("kein Abruf")))
+    assert r["tag"] is False and "Dunkelheit" in r["hinweis"]
+
+
+def test_webcam_ohne_referenz_nur_merkmale(tmp_path):
+    r = _evaluate(tmp_path, NOON, lambda: _img(30), True, ref_vals=[0.2] * 3)
+    assert r["ref_ok"] is False and "sicht_klasse" not in r and r["ref_n"] == 3
+
+
+def test_webcam_bestaetigte_landmarke_dunst_gibt_klasse(tmp_path):
+    klar = webcam.features(_img(40), webcam.DEFAULT_LANDMARKS)["kante_0"]
+    r = _evaluate(tmp_path, NOON, lambda: _img(2), True, ref_vals=[klar] * 12)     # Ziel 6 km, Kontrast auf ~5 % -> V ~ 8 km
+    assert r["ref_ok"] and r["absolut"] and r["sicht_klasse"] in ("2-5", "5-8")
+    r2 = _evaluate(tmp_path, NOON, lambda: _img(8), True, ref_vals=[klar] * 12)    # Kontrast auf 20 % -> V ~ 15 km
+    assert r2["sicht_klasse"] == ">8"
+
+
+def test_webcam_unbestaetigte_landmarke_ist_nie_absolut(tmp_path):
+    klar = webcam.features(_img(40), webcam.DEFAULT_LANDMARKS)["kante_0"]
+    r = _evaluate(tmp_path, NOON, lambda: _img(40), False, ref_vals=[klar] * 12)
+    assert r["ref_ok"] and r["absolut"] is False and "sicht_klasse" not in r
+
+
+def test_webcam_eingefrorenes_bild(tmp_path):
+    klar = webcam.features(_img(40), webcam.DEFAULT_LANDMARKS)["kante_0"]
+    _evaluate(tmp_path, NOON, lambda: _img(40), True, ref_vals=[klar] * 12)
+    from PIL import Image
+    buf = io.BytesIO(); Image.fromarray(_img(40)).save(buf, "JPEG", quality=95)
+    import hashlib
+    hist = json.loads((tmp_path / "webcam_features.json").read_text())
+    hist[-1]["sha"] = hashlib.sha1(buf.getvalue()).hexdigest()[:12]
+    (tmp_path / "webcam_features.json").write_text(json.dumps(hist))
+    r = webcam.evaluate(CFG, NOON, str(tmp_path), False, fetch_image=lambda wc: (buf.getvalue(), NOON))
+    assert "unveraendert" in r["hinweis"]
+
+
+def test_satellit_pixel():
+    lat = np.arange(47.0, 49.0, 0.03)
+    lon = np.arange(9.5, 11.5, 0.03)
+    cth = np.full((lat.size, lon.size), np.nan)
+    opa = np.full_like(cth, np.nan)
+    cth[:, lon < 10.4] = 900.0                           # Nebel-/Stratusdecke westlich von 10.4 E (z. B. Memmingen)
+    opa[:, lon < 10.4] = 90.0
+    mem = satellite.sample(lat, lon, cth, opa, 47.99, 10.24, 1, 20)
+    ednh = satellite.sample(lat, lon, cth, opa, 48.01, 10.60, 1, 20)
+    assert mem["wolke"] and mem["top_m"] == 900 and not ednh["wolke"] and ednh["top_m"] is None
+
+
+def test_dwd_parser_nimmt_nur_beobachtungen():
+    now = datetime(2026, 12, 8, 18, 50, tzinfo=timezone.utc)
+    resp = {"sources": [{"id": 1, "observation_type": "current"}, {"id": 2, "observation_type": "forecast"}],
+            "weather": [{"source_id": 1, "timestamp": "2026-12-08T18:00:00+00:00", "temperature": 0.0, "dew_point": -1.0, "visibility": 4000, "wind_speed": 9.0, "cloud_cover": 100},
+                        {"source_id": 2, "timestamp": "2026-12-08T19:00:00+00:00", "temperature": 5.0, "dew_point": 0.0, "visibility": 9000},
+                        {"source_id": 1, "timestamp": "2026-12-08T19:00:00+00:00", "temperature": None}]}
+    st = {"id": "03244", "name": "Memmingen", "rolle": "dup", "elev_m": 614.0}
+    o = dwdobs.parse(resp, st, now)
+    assert o["vis"] == 4.0 and o["age"] == 50 and o["spread"] == 1.0
+    only_fc = {"sources": [{"id": 2, "observation_type": "forecast"}], "weather": resp["weather"]}
+    assert dwdobs.parse(only_fc, st, now) is None            # Buchloe/Mindelheim: nur MOSMIX -> kein Messpunkt
+
+
+def test_dwd_extra_vis_filter():
+    d = {"02559": {"vis": 2.0, "age": 40, "km": 38.0, "elev_m": 705.2, "name": "Kempten"},
+         "02290": {"vis": 50.0, "age": 40, "km": 39.0, "elev_m": 977.0, "name": "Hohenpeißenberg"}}
+    ex = dwdobs.extra_vis(CFG, d)
+    assert len(ex) == 1 and ex[0][0] == 2.0 and ex[0][3] == "Kempten"      # Bergstation fliesst nicht ein
+    d["02559"]["age"] = 200
+    assert dwdobs.extra_vis(CFG, d) == []
+
+
+def test_feedback_titel():
+    import feedback
+    assert feedback.parse_title("FB platzrunde=moeglich sicht=>8 basis=>3000") == {"platzrunde": "moeglich", "sicht": ">8", "basis": ">3000"}
+    assert feedback.parse_title("FB platzrunde=kaputt") is None
+    assert feedback.parse_title("Irgendwas anderes") is None
+    assert feedback.parse_title("FB platzrunde=nicht_moeglich sicht=unsinn") == {"platzrunde": "nicht_moeglich"}

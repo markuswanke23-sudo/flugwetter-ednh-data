@@ -3,7 +3,7 @@ from datetime import datetime, timedelta, timezone
 
 import assess
 import fixtures as fx
-from fixtures import CFG, NOW, make_ctx, m
+from fixtures import CFG, CLEAR_DAY, NOW, make_ctx, m
 from fwutil import floor_hour, iso
 
 
@@ -49,7 +49,7 @@ def test_beobachtung_gut_modell_nebel_setzt_ein_bleibt_rot():
 
 def test_offen_belegt_wenn_alle_gut():
     now = datetime(2026, 12, 8, 10, 50, tzinfo=timezone.utc)
-    ctx = make_ctx(now, fx.CLEAR_DAY, n=4)
+    ctx = make_ctx(now, CLEAR_DAY, n=4)
     res = assess.build(ctx)
     assert res["jetzt"]["level"] == 0
     assert res["jetzt"]["sicherheit"] in ("belegt", "wahrscheinlich")
@@ -75,7 +75,7 @@ def test_ecet_stunde_wird_nicht_als_tag_gezaehlt():
 def test_fehlende_modelldaten_gelb_nie_gruen():
     """Review Nr. 5/10: kein ICON-D2 -> 'Basis unbekannt' = gelb"""
     now = datetime(2026, 12, 8, 10, 50, tzinfo=timezone.utc)
-    ctx = make_ctx(now, fx.CLEAR_DAY, n=4)
+    ctx = make_ctx(now, CLEAR_DAY, n=4)
     ctx["model"]["base"] = {k: None for k in ctx["model"]["base"]}
     res = assess.build(ctx) if ctx["model"]["base"] else None
     assert res["jetzt"]["level"] == 1
@@ -84,7 +84,7 @@ def test_fehlende_modelldaten_gelb_nie_gruen():
 
 def test_veraltete_modelldaten_nie_gruen():
     now = datetime(2026, 12, 8, 10, 50, tzinfo=timezone.utc)
-    res = assess.build(make_ctx(now, fx.CLEAR_DAY, n=4, age_model_h=9))
+    res = assess.build(make_ctx(now, CLEAR_DAY, n=4, age_model_h=9))
     assert res["jetzt"]["level"] == 1 and res["jetzt"]["sicherheit"] == "unklar"
 
 
@@ -111,7 +111,7 @@ def test_umgebung_nebel_ohne_evidenz_ist_nie_gruen_sondern_gelb_unklar():
 
 def test_umgebung_nebel_mit_webcam_und_satellit_ist_gruen_mit_begruendung():
     now = datetime(2026, 12, 8, 10, 50, tzinfo=timezone.utc)
-    webcam = {"tag": True, "sicht_klasse": ">8", "konfidenz": "hoch", "ref_ok": True, "alter_min": 4, "blauer_himmel": False}
+    webcam = {"tag": True, "sicht_klasse": ">8", "konfidenz": "hoch", "ref_ok": True, "absolut": True, "ziel_km": 8, "alter_min": 4, "blauer_himmel": False}
     sat = {"alter_min": 12, "pixel": {"EDNH": {"wolke": False}, "EDJA": {"wolke": True, "top_m": 900}}}
     res = assess.build(make_ctx(now, MEM_FOG, n=6, extra={"webcam": webcam, "sat": sat}))
     j = res["jetzt"]
@@ -124,7 +124,7 @@ def test_nur_webcam_klar_reicht_nicht_fuer_die_basis():
     """Webcam allein hebt den Sichtdeckel, aber nicht den Basisdeckel (Hochnebel unter 1000 ft waere denkbar)."""
     now = datetime(2026, 12, 8, 10, 50, tzinfo=timezone.utc)
     fog = [m("EDJA", "1050", 0.5, [("OVC", 100)], "FG", 1, 1), m("ETSL", "1050", 6.2, [("FEW", 4000)]), m("EDMA", "1050", 6.2, []), m("ETHL", "1050", 6.2, [])]
-    webcam = {"tag": True, "sicht_klasse": ">8", "konfidenz": "mittel", "ref_ok": True, "alter_min": 4, "blauer_himmel": False}
+    webcam = {"tag": True, "sicht_klasse": ">8", "konfidenz": "mittel", "ref_ok": True, "absolut": True, "ziel_km": 8, "alter_min": 4, "blauer_himmel": False}
     res = assess.build(make_ctx(now, fog, n=6, extra={"webcam": webcam}))
     assert res["jetzt"]["level"] != 0
     assert res["deckel"]["sicht_aufgehoben"] and not res["deckel"]["basis_aufgehoben"]
@@ -132,23 +132,23 @@ def test_nur_webcam_klar_reicht_nicht_fuer_die_basis():
 
 def test_webcam_sagt_nebel_obwohl_nachbarn_gut_kein_gruen():
     now = datetime(2026, 12, 8, 10, 50, tzinfo=timezone.utc)
-    webcam = {"tag": True, "sicht_klasse": "<1", "konfidenz": "hoch", "ref_ok": True, "alter_min": 3}
-    res = assess.build(make_ctx(now, fx.CLEAR_DAY, n=4, extra={"webcam": webcam}))
+    webcam = {"tag": True, "sicht_klasse": "<1", "konfidenz": "hoch", "ref_ok": True, "absolut": True, "ziel_km": 8, "alter_min": 3}
+    res = assess.build(make_ctx(now, CLEAR_DAY, n=4, extra={"webcam": webcam}))
     assert res["jetzt"]["level"] == 2
 
 
 def test_widerspruch_lokaler_quellen_gelb():
     now = datetime(2026, 12, 8, 10, 50, tzinfo=timezone.utc)
-    webcam = {"tag": True, "sicht_klasse": ">8", "konfidenz": "hoch", "ref_ok": True, "alter_min": 3}
+    webcam = {"tag": True, "sicht_klasse": ">8", "konfidenz": "hoch", "ref_ok": True, "absolut": True, "ziel_km": 8, "alter_min": 3}
     sat = {"alter_min": 10, "pixel": {"EDNH": {"wolke": True, "top_m": 1200}}}
-    res = assess.build(make_ctx(now, fx.CLEAR_DAY, n=4, extra={"webcam": webcam, "sat": sat}))
+    res = assess.build(make_ctx(now, CLEAR_DAY, n=4, extra={"webcam": webcam, "sat": sat}))
     assert res["jetzt"]["level"] in (1, 2)
 
 
 def test_feedback_nicht_moeglich_gewinnt():
     now = datetime(2026, 12, 8, 10, 50, tzinfo=timezone.utc)
     fb = [{"t": iso(now - timedelta(minutes=20)), "platzrunde": "nicht_moeglich"}]
-    res = assess.build(make_ctx(now, fx.CLEAR_DAY, n=4, extra={"feedback": fb}))
+    res = assess.build(make_ctx(now, CLEAR_DAY, n=4, extra={"feedback": fb}))
     assert res["jetzt"]["level"] == 2
 
 
@@ -169,3 +169,27 @@ def test_hoehenumrechnung_zaehlt():
     assert o["base"] == 0
     o2 = ml.latest_per_station([m("ETSL", "0720", 3.73, [("OVC", 400)])], CFG, NOW.timestamp())[0]
     assert 150 <= o2["base"] <= 220
+
+
+def test_webcam_relativ_ohne_landmarke_zaehlt_nie_als_beleg():
+    now = datetime(2026, 12, 8, 10, 50, tzinfo=timezone.utc)
+    webcam = {"tag": True, "ref_ok": True, "absolut": False, "verhaeltnis": 0.95, "alter_min": 3, "blauer_himmel": False}
+    res = assess.build(make_ctx(now, MEM_FOG, n=6, extra={"webcam": webcam}))
+    ev = res["jetzt"]
+    assert ev["level"] != 0
+    assert any("Landmarke unbestätigt" in n for n in ev["begruendung"] + ev.get("begruendung_gegen", []) + res["vergleich"].get("hinweise", []))
+
+
+def test_webcam_relativ_sehr_kontrastarm_deckelt_sicht():
+    now = datetime(2026, 12, 8, 10, 50, tzinfo=timezone.utc)
+    webcam = {"tag": True, "ref_ok": True, "absolut": False, "verhaeltnis": 0.1, "sicht_klasse": "<2", "konfidenz": "niedrig", "alter_min": 3}
+    res = assess.build(make_ctx(now, CLEAR_DAY, n=4, extra={"webcam": webcam}))
+    assert res["jetzt"]["level"] != 0
+    assert res["jetzt"]["deckel_sicht_km"] <= 2.0
+
+
+def test_webcam_bild_zu_alt_wird_nicht_benutzt():
+    now = datetime(2026, 12, 8, 10, 50, tzinfo=timezone.utc)
+    webcam = {"tag": True, "sicht_klasse": ">8", "absolut": True, "ziel_km": 8, "ref_ok": True, "alter_min": 120, "blauer_himmel": True}
+    res = assess.build(make_ctx(now, MEM_FOG, n=6, extra={"webcam": webcam}))
+    assert res["jetzt"]["level"] != 0

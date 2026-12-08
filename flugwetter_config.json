@@ -53,10 +53,13 @@
       { "icao": "EDNY", "name": "Friedrichshafen", "lat": 47.671, "lon": 9.511, "elev_m": 417 }
     ],
     "dwd": [
-      { "id": "02387", "name": "Buchloe",        "lat": 48.044, "lon": 10.738, "elev_m": 621.5, "rolle": "lokal",  "gewicht": 1.5 },
-      { "id": "15555", "name": "Kaufbeuren",     "lat": 47.876, "lon": 10.585, "elev_m": 815.0, "rolle": "hang",   "gewicht": 0.0 },
-      { "id": "02905", "name": "Lechfeld (DWD)", "lat": 48.185, "lon": 10.851, "elev_m": 550.0, "rolle": "umgebung","gewicht": 0.0 },
-      { "id": "02290", "name": "Hohenpeißenberg","lat": 47.801, "lon": 11.011, "elev_m": 977.2, "rolle": "berg",   "gewicht": 0.0 }
+      { "id": "03244", "name": "Memmingen (DWD)", "lat": 47.978, "lon": 10.234, "elev_m": 614.0, "rolle": "dup",       "gewicht": 0.0 },
+      { "id": "02905", "name": "Lechfeld (DWD)",  "lat": 48.185, "lon": 10.851, "elev_m": 550.0, "rolle": "dup",       "gewicht": 0.0 },
+      { "id": "00232", "name": "Augsburg (DWD)",  "lat": 48.425, "lon": 10.943, "elev_m": 461.5, "rolle": "dup",       "gewicht": 0.0 },
+      { "id": "02559", "name": "Kempten",         "lat": 47.723, "lon": 10.335, "elev_m": 705.2, "rolle": "umgebung",  "gewicht": 0.5 },
+      { "id": "15555", "name": "Kaufbeuren-Oberbeuren", "lat": 47.876, "lon": 10.585, "elev_m": 815.0, "rolle": "hang", "gewicht": 0.0 },
+      { "id": "02290", "name": "Hohenpeißenberg", "lat": 47.801, "lon": 11.011, "elev_m": 977.2, "rolle": "berg",      "gewicht": 0.0 },
+      { "id": "05538", "name": "Wielenbach",      "lat": 47.883, "lon": 11.157, "elev_m": 551.0, "rolle": "spread",    "gewicht": 0.0 }
     ]
   },
 
@@ -110,7 +113,9 @@
     "beispiele_pro_tag": 3,
     "beispiele_aufbewahren_tage": 7,
     "beispiel_zeiten_lokal": ["09:30", "12:30", "15:30"],
-    "landmarken_datei": "webcam_landmarks.json"
+    "landmarken_datei": "webcam_landmarks.json",
+    "max_alter_min": 30,
+    "merkmale_aufbewahren_tage": 21
   },
 
   "satellit": {
@@ -122,6 +127,8 @@
   },
 
   "fenster": { "p_methode": "geo_min_produkt", "max_tage": 5 },
+
+  "feedback": { "github_repo": "markuswanke23-sudo/flugwetter-ednh-data", "aufbewahren_tage": 30 },
 
   "verifikation": {
     "log_stunden": 12,

@@ -15,13 +15,17 @@ import sys
 from datetime import datetime, timedelta, timezone
 
 import assess
+import dwdobs
+import feedback
 import fwconfig
 import iconmodel as im
 import metarlib as ml
 import net
 import omdata
 import rating as rt
+import satellite
 import visibility as vis
+import webcam
 from fwutil import floor_hour, iso, parse_iso
 from net import log
 
@@ -89,6 +93,18 @@ def load_model_eu():
 
 
 # ---------------------------------------------------------------- Hauptlauf
+def satellite_log(sat, now):
+    """Pixel-Historie (3 Tage) fuer spaetere Trefferstatistik 'Satellit frei vs. Beobachtung'"""
+    if not sat or not sat.get("pixel"):
+        return
+    log_ = jload("satellite_log.json", [])
+    if log_ and log_[-1].get("datei") == sat["datei"]:
+        return
+    log_.append({"t": iso(now), "datei": sat["datei"], "pixel": {k: [int(v["wolke"]), v["top_m"]] for k, v in sat["pixel"].items()}})
+    cut = iso(now - timedelta(days=3))
+    jsave("satellite_log.json", [e for e in log_ if e["t"] >= cut])
+
+
 def main():
     now = datetime.now(timezone.utc)
     status = {}
@@ -123,7 +139,32 @@ def main():
     except Exception as e:  # noqa: BLE001
         log("TAF-Abruf fehlgeschlagen:", e)
     obs = ml.latest_per_station(metars, CFG, now.timestamp())
-    agg = ml.aggregate(obs, CFG)
+    # ---- weitere Messpunkte: DWD-SYNOP (Brightsky), Satellit, Webcam, Pilot-Rueckmeldungen (alles optional: Ausfall -> Hinweis, kein Abbruch)
+    dwd = {}
+    try:
+        dwd = dwdobs.fetch(CFG, now)
+    except Exception as e:  # noqa: BLE001
+        log("DWD-Stationen fehlgeschlagen:", e)
+    agg = ml.aggregate(obs, CFG, extra_vis=dwdobs.extra_vis(CFG, dwd))
+    sat = None
+    try:
+        pts = {"EDNH": CFG["platz"], **{s["icao"]: s for s in CFG["stationen"]["metar"]}}
+        sat = satellite.fetch(CFG, now, pts)
+        satellite_log(sat, now)
+    except Exception as e:  # noqa: BLE001
+        log("Satellit fehlgeschlagen:", e)
+    klarluft = bool(agg["n"] >= 3 and agg["vis_min"] is not None and agg["vis_min"] >= 8.0 and (agg["base_min"] or 0) >= 3000)
+    wcam = None
+    try:
+        wcam = webcam.evaluate(CFG, now, OUT, klarluft)
+    except Exception as e:  # noqa: BLE001
+        log("Webcam fehlgeschlagen:", e)
+        net.FAILS["webcam"] = repr(e)
+    fb = []
+    try:
+        fb = feedback.fetch(CFG, OUT, now)
+    except Exception as e:  # noqa: BLE001
+        log("Feedback fehlgeschlagen:", e)
     trend = ml.obs_trend(metars, CFG, now.timestamp())
 
     # ---- Open-Meteo: Wind, Ensemble, Sichtkalibrierung
@@ -150,7 +191,7 @@ def main():
         log("Sichtprognose fehlgeschlagen:", e)
 
     ctx = {"cfg": CFG, "now": now, "obs": obs, "agg": agg, "obs_trend": trend, "model": model, "vis": {k: v[0] for k, v in vis_d.items()},
-           "vis_quelle": vis_quelle, "om": om, "ens": ens, "taf": tafs, "dwd": {}, "sat": None, "webcam": None, "feedback": [], "gelernt": None}
+           "vis_quelle": vis_quelle, "om": om, "ens": ens, "taf": tafs, "dwd": dwd, "sat": sat, "webcam": wcam, "feedback": fb, "gelernt": None}
     bew = assess.build(ctx)
     bew_full_hours = bew["stunden"]
 
@@ -178,10 +219,9 @@ def main():
     except Exception as e:  # noqa: BLE001
         log("Log fehlgeschlagen:", e)
 
-    hb = heartbeat(now, prev, t0, t0e, obs, metars, om, vis_d, d2, eu, status)
+    hb = heartbeat(now, prev, t0, t0e, obs, metars, om, vis_d, d2, eu, status, dwd, sat, wcam)
     doc = {
-        "quelle": "DWD ICON-D2 (opendata.dwd.de)", "generated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),  # UTC, Zeitpunkt des Schreibens: Karte (Stand/Alter) und Worker lesen es
-        "lauf": iso(t0), "stand": iso(now), "eu_lauf": None if t0e is None else iso(t0e),
+        "quelle": "DWD ICON-D2 (opendata.dwd.de)", "lauf": iso(t0), "stand": iso(now), "eu_lauf": None if t0e is None else iso(t0e),
         "gitterpunkt": {"lat": CFG["platz"]["lat"], "lon": CFG["platz"]["lon"], "hoehe_m": CFG["platz"]["elev_m"], "zellen": 9},
         "basis_hinweis": "Basis = unterste Modellschicht mit Bedeckung >= 50 % (ft ueber Grund), 3x3-Punkte, Verteilung statt Einzelwert; 9999 = keine bis 8000 ft",
         "basis_guard_aktiv": any(h["basis_guard"] for h in hours_legacy), "metar_basis_ft": bew["deckel"]["basis_ft"],
@@ -236,7 +276,7 @@ def legacy_fields(d2, eu, t0, t0e, bew, vis_d, base_samples):
 
 
 # ---------------------------------------------------------------- Betrieb: Heartbeat, Exit-Code
-def heartbeat(now, prev, t0, t0e, obs, metars, om, vis_d, d2, eu, status):
+def heartbeat(now, prev, t0, t0e, obs, metars, om, vis_d, d2, eu, status, dwd=None, sat=None, wcam=None):
     fehler_prev = ((prev.get("bewertung") or {}).get("heartbeat") or {}).get("fehler_in_folge", {})
     quellen = [
         {"name": "ICON-D2", "ok": "icon-d2" not in net.FAILS, "alter_h": round((now - t0).total_seconds() / 3600, 1), "lauf": iso(t0)},
@@ -244,11 +284,15 @@ def heartbeat(now, prev, t0, t0e, obs, metars, om, vis_d, d2, eu, status):
         {"name": "METAR", "ok": bool(obs), "anzahl": len(obs), "alter_min": max((o["age"] for o in obs), default=None)},
         {"name": "TAF", "ok": "taf" not in net.FAILS},
         {"name": "Open-Meteo", "ok": bool(om)}, {"name": "Sichtkalibrierung", "ok": bool(vis_d)},
+        {"name": "DWD-Stationen", "ok": bool(dwd), "anzahl": len(dwd or {}), "optional": True},
+        {"name": "Satellit", "ok": bool(sat) and not sat.get("veraltet"), "alter_min": (sat or {}).get("alter_min"), "optional": True},
+        {"name": "Webcam", "ok": bool(wcam) and "webcam" not in net.FAILS and not (wcam or {}).get("fehler"), "optional": True,
+         "hinweis": (wcam or {}).get("hinweis")},
     ]
     kritisch = {"modell": quellen[0]["ok"] and quellen[0]["alter_h"] <= CFG["betrieb"]["max_alter_modell_h"], "metar": quellen[2]["ok"], "open-meteo": quellen[4]["ok"]}
     folge = {k: (0 if ok else fehler_prev.get(k, 0) + 1) for k, ok in kritisch.items()}
     bad = [k for k, v in kritisch.items() if not v]
-    st = "ok" if not bad and all(q["ok"] for q in quellen) else "kritisch" if any(folge[k] >= 2 for k in bad) else "degradiert"
+    st = "ok" if not bad and all(q["ok"] for q in quellen if not q.get("optional")) else "kritisch" if any(folge[k] >= 2 for k in bad) else "degradiert"
     return {"status": st, "quellen": quellen, "ausgefallen": bad, "fehler_in_folge": folge, "fehlermeldungen": dict(net.FAILS), "hinweise": status,
             "warn_nach_min": CFG["betrieb"]["heartbeat_warn_min"]}
 

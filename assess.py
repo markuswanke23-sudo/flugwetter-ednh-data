@@ -12,7 +12,7 @@ import rating as rt
 from fwconfig import NONE_FT
 from fwutil import BERLIN, day_window, floor_hour, iso, parse_iso, sun_elevation
 
-VIS_CLASS_CAP = {"<1": 1.0, "1-2": 2.0, "2-5": 5.0, "5-8": 8.0}
+VIS_CLASS_CAP = {"<1": 1.0, "<2": 2.0, "1-2": 2.0, "2-5": 5.0, "5-8": 8.0}
 
 
 # ------------------------------------------------------------------ Deckel
@@ -84,27 +84,42 @@ def local_evidence(ctx):
     vis_for, base_for, against, notes, caps = [], [], [], [], []
     wc = ctx.get("webcam")
     if wc:
+        al = wc.get("alter_min")
         if not wc.get("tag"):
-            notes.append("Webcam: keine Auswertung (Dunkelheit)")
-        elif wc.get("sicht_klasse") and wc.get("ref_ok"):
-            k = wc["sicht_klasse"]
-            txt = f"Webcam: Fernsicht {k} km ({wc.get('konfidenz', 'mittel')}, {wc.get('alter_min', '?')} min alt)"
-            if k in (">8", "5-8"):
-                vis_for.append({"quelle": "webcam", "text": txt, "alter_min": wc.get("alter_min")})
-            else:
-                against.append({"quelle": "webcam", "text": txt, "aspekt": "sicht", "alter_min": wc.get("alter_min")})
-                caps.append(("vis", VIS_CLASS_CAP.get(k), "Webcam"))
+            notes.append("Webcam: " + (wc.get("hinweis") or "keine Auswertung (Dunkelheit)"))
+        elif wc.get("fehler") or (al is not None and al > cfg["webcam"].get("max_alter_min", 30)):
+            notes.append("Webcam: Bild nicht aktuell – nicht verwendet" + (f" ({al} min alt)" if al is not None else ""))
+        else:
             if wc.get("blauer_himmel"):
-                base_for.append({"quelle": "webcam", "text": "Webcam: blauer Himmel sichtbar (keine tiefe Bewölkung)", "alter_min": wc.get("alter_min")})
-        elif wc.get("tag"):
-            notes.append("Webcam: Referenz im Aufbau (" + str(wc.get("ref_n", 0)) + "/" + str(cfg["webcam"]["ref_min_n"]) + " Klarluft-Bilder) – nur Merkmale gespeichert")
-    d = (ctx.get("dwd") or {}).get("02387")
-    if d and d.get("vis") is not None and d.get("age", 999) <= 100:
-        txt = f"DWD Buchloe ({d['km']:.0f} km, {d['elev_m']:.0f} m): Sicht {d['vis']:.1f} km, {d.get('age', '?')} min alt"
-        if d["vis"] >= lc["dwd_lokal_vis_km_min"]:
-            vis_for.append({"quelle": "dwd_buchloe", "text": txt, "alter_min": d.get("age")})
-        elif d["vis"] < cfg["platzrunde"]["gruen"]["sicht_km"]:
-            against.append({"quelle": "dwd_buchloe", "text": txt, "aspekt": "sicht", "alter_min": d.get("age")})
+                base_for.append({"quelle": "webcam", "text": f"Webcam: blauer Himmel sichtbar, keine tiefe Bewölkung ({al if al is not None else '?'} min alt)", "alter_min": al})
+            k = wc.get("sicht_klasse")
+            if k and wc.get("absolut"):
+                txt = f"Webcam: Fernsicht {k} km ({wc.get('konfidenz', 'mittel')}, Ziel {wc.get('ziel_km')} km, {al if al is not None else '?'} min alt)"
+                if k in (">8", "5-8"):
+                    vis_for.append({"quelle": "webcam", "text": txt, "alter_min": al})
+                else:
+                    against.append({"quelle": "webcam", "text": txt, "aspekt": "sicht", "alter_min": al})
+                    caps.append(("vis", VIS_CLASS_CAP.get(k), "Webcam"))
+            elif k:
+                against.append({"quelle": "webcam", "text": f"Webcam: Fernzone stark kontrastarm (nur {int(100 * wc.get('verhaeltnis', 0))} % der Klarluft, Landmarke unbestätigt) – Sicht vermutlich schlecht", "aspekt": "sicht", "alter_min": al})
+                caps.append(("vis", VIS_CLASS_CAP.get(k), "Webcam"))
+            elif not wc.get("ref_ok"):
+                notes.append("Webcam: Klarluft-Referenz im Aufbau (" + str(wc.get("ref_n", 0)) + "/" + str(cfg["webcam"]["ref_min_n"]) + " Aufnahmen) – nur Merkmale gespeichert")
+            else:
+                notes.append("Webcam: Fernsicht " + str(int(100 * wc.get("verhaeltnis", 0))) + " % der Klarluft – Landmarke unbestätigt, zählt nicht als Beleg")
+    dwd = ctx.get("dwd") or {}
+    for sid, d in dwd.items():
+        if d.get("rolle") == "lokal" and d.get("vis") is not None and d.get("age", 999) <= 100:      # nur echte Messpunkte nahe EDNH
+            txt = f"DWD {d['name']} ({d['km']:.0f} km, {d['elev_m']:.0f} m): Sicht {d['vis']:.1f} km, {d.get('age', '?')} min alt"
+            if d["vis"] >= lc["dwd_lokal_vis_km_min"]:
+                vis_for.append({"quelle": "dwd_" + sid, "text": txt, "alter_min": d.get("age")})
+            elif d["vis"] < cfg["platzrunde"]["gruen"]["sicht_km"]:
+                against.append({"quelle": "dwd_" + sid, "text": txt, "aspekt": "sicht", "alter_min": d.get("age")})
+    hoch = [d for d in dwd.values() if d.get("rolle") in ("berg", "hang") and d.get("vis") is not None and d.get("age", 999) <= 100]
+    talsicht = [o["vis"] for o in ctx.get("obs", []) if o.get("in_filter") and o.get("vis") is not None]
+    if hoch and talsicht and max(d["vis"] for d in hoch) >= 20 and min(talsicht) < 5:
+        h = max(hoch, key=lambda d: d["vis"])
+        notes.append(f"Höhenstation {h['name']} ({h['elev_m']:.0f} m): Sicht {h['vis']:.0f} km, Tal schlechter – Hochnebel/Inversion möglich (kein Beleg für EDNH)")
     sat = ctx.get("sat")
     if sat and sat.get("pixel"):
         e = sat["pixel"].get("EDNH")
@@ -199,7 +214,19 @@ def comparison(ctx, jetzt):
     else:
         shown = zu[0] if zu else near
         zeile = f"{shown['name']}: {shown['wort']} · Bad Wörishofen (geschätzt): {ed}"
-    return {"zeile": zeile, "umgebung": umg, "umgebung_schlechtester": worst,
+    dwd = []
+    for sid, d in sorted((ctx.get("dwd") or {}).items(), key=lambda kv: kv[1].get("km", 999)):
+        dwd.append({"id": sid, "name": d["name"], "km": d.get("km"), "elev_m": d["elev_m"], "rolle": d["rolle"], "alter_min": d["age"],
+                    "sicht_km": None if d.get("vis") is None else round(d["vis"], 1), "spread": d.get("spread"), "bedeckung": d.get("cloud_cover")})
+    sat = ctx.get("sat") or {}
+    sat_o = None
+    if sat.get("pixel"):
+        sat_o = {"alter_min": sat.get("alter_min"), "pixel": {k: {"wolke": v["wolke"], "top_m": v.get("top_m")} for k, v in sat["pixel"].items()}}
+    elif sat:
+        sat_o = {"alter_min": sat.get("alter_min"), "veraltet": True}
+    wc = ctx.get("webcam") or {}
+    wc_o = {k: wc.get(k) for k in ("tag", "alter_min", "hinweis", "verhaeltnis", "sicht_klasse", "absolut", "blauer_himmel", "ref_n", "ref_ok") if k in wc} or None
+    return {"zeile": zeile, "umgebung": umg, "umgebung_schlechtester": worst, "dwd": dwd, "satellit": sat_o, "webcam": wc_o,
             "ednh": {"stufe": jetzt["level"], "wort": ed, "sicherheit": jetzt["sicherheit"], "begruendung": jetzt["begruendung"]}}
 
 
