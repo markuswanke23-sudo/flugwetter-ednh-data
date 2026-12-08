@@ -17,6 +17,7 @@ GitHub -> Settings -> Developer settings -> Personal access tokens -> Fine-grain
 - Ablauf: z. B. 1 Jahr (Erinnerung im Kalender setzen; ein abgelaufenes Token zeigt der Worker als Fehler im Log)
 
 ## Einrichtung
+Kurzform: `worker\setup.ps1` ausfuehren (Login, Token verdeckt abfragen, Secret setzen, deployen). Einzeln:
 ```powershell
 cd worker
 npx wrangler login

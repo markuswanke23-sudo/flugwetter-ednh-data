@@ -13,3 +13,5 @@ Datei: `icond2.json`. Quelle: Deutscher Wetterdienst, opendata.dwd.de.
 - `dwd_icond2.py` endet bei Fehlern (Modellabruf, ICON-EU, unbehandelte Ausnahme) mit Exit-Code 1; die JSON-Dateien
   werden trotzdem committet, der Lauf erscheint danach als fehlgeschlagen.
 
+- Optional: Home-Assistant-Meldung bei Alter > 180 min: [ha/flugwetter_alter.yaml](ha/flugwetter_alter.yaml)
+  (Paket, Einbindung siehe Kopfzeilen der Datei).

@@ -1,0 +1,41 @@
+# Optional: Home-Assistant-Benachrichtigung, wenn die ICON-D2-Daten aelter als 180 min sind.
+# Einbinden (Neustart noetig, Pakete sind nicht neu ladbar), in configuration.yaml unter homeassistant: packages:
+#   flugwetter_alter: !include flugwetter_alter.yaml
+# Datei nach /config/flugwetter_alter.yaml kopieren. Empfaenger anpassen (notify.mobile_app_...).
+rest:
+  - resource: https://raw.githubusercontent.com/markuswanke23-sudo/flugwetter-ednh-data/main/icond2.json
+    scan_interval: 600
+    sensor:
+      - name: Flugwetter ICON-D2 Stand
+        unique_id: flugwetter_icond2_stand
+        value_template: "{{ value_json.generated_at }}"
+        device_class: timestamp
+
+template:
+  - sensor:
+      - name: Flugwetter ICON-D2 Alter
+        unique_id: flugwetter_icond2_alter
+        unit_of_measurement: min
+        state_class: measurement
+        availability: "{{ states('sensor.flugwetter_icond2_stand') not in ['unknown', 'unavailable', ''] }}"
+        state: "{{ ((as_timestamp(now()) - as_timestamp(states('sensor.flugwetter_icond2_stand'))) / 60) | round(0) }}"
+
+automation:
+  - id: flugwetter_daten_veraltet
+    alias: Flugwetter - ICON-D2-Daten veraltet (> 180 min)
+    mode: single
+    trigger:
+      - platform: time_pattern
+        minutes: "/10"
+    condition:
+      - condition: template
+        value_template: "{{ states('sensor.flugwetter_icond2_alter') | float(0) > 180 }}"
+    action:
+      - action: notify.mobile_app_galaxy_s25_ultra
+        data:
+          title: Flugwetter - Daten veraltet
+          message: >-
+            ICON-D2-Daten sind {{ states('sensor.flugwetter_icond2_alter') | int(0) }} min alt (Grenze 180 min).
+            Nicht fuer die Flugplanung verwenden. Pruefen: GitHub Actions im Repo flugwetter-ednh-data.
+      # hoechstens alle 3 Stunden erneut melden
+      - delay: "03:00:00"
