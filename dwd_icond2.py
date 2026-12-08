@@ -180,7 +180,8 @@ def main():
 
     hb = heartbeat(now, prev, t0, t0e, obs, metars, om, vis_d, d2, eu, status)
     doc = {
-        "quelle": "DWD ICON-D2 (opendata.dwd.de)", "lauf": iso(t0), "stand": iso(now), "eu_lauf": None if t0e is None else iso(t0e),
+        "quelle": "DWD ICON-D2 (opendata.dwd.de)", "generated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),  # UTC, Zeitpunkt des Schreibens: Karte (Stand/Alter) und Worker lesen es
+        "lauf": iso(t0), "stand": iso(now), "eu_lauf": None if t0e is None else iso(t0e),
         "gitterpunkt": {"lat": CFG["platz"]["lat"], "lon": CFG["platz"]["lon"], "hoehe_m": CFG["platz"]["elev_m"], "zellen": 9},
         "basis_hinweis": "Basis = unterste Modellschicht mit Bedeckung >= 50 % (ft ueber Grund), 3x3-Punkte, Verteilung statt Einzelwert; 9999 = keine bis 8000 ft",
         "basis_guard_aktiv": any(h["basis_guard"] for h in hours_legacy), "metar_basis_ft": bew["deckel"]["basis_ft"],
