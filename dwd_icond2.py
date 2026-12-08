@@ -27,6 +27,9 @@ import numpy as np
 
 LAT, LON, ELEV = 48.01, 10.60, 619            # EDNH
 BASE = "https://opendata.dwd.de/weather/nwp/v1/m/icon-d2/p/"
+BASE_EU = "https://opendata.dwd.de/weather/nwp/v1/m/icon-eu/p/"      # ab +48 h: ICON-EU (bis +120 h)
+EU_LEVELS = list(range(74, 54, -1))                                  # Schichten 74 (unten) .. 55 (~8500 ft ueber Grund)
+EU_STEPS = list(range(36, 79)) + list(range(81, 121, 3))             # stuendlich bis +78 h, danach 3-stuendlich
 STEPS = list(range(0, 49))
 LEVELS = list(range(65, 39, -1))               # Modellschichten 65 (unten) .. 40 (~8100 ft ueber Grund)
 M2FT = 3.28084
@@ -81,10 +84,10 @@ def latest_run():
     raise RuntimeError("kein vollstaendiger ICON-D2-Lauf")
 
 
-def field(path, idx):
+def field(path, idx, base=None):
     for _ in range(3):
         try:
-            g = ec.codes_new_from_message(get(BASE + path))
+            g = ec.codes_new_from_message(get((base or BASE) + path))
             v = ec.codes_get_values(g)
             ec.codes_release(g)
             return v[idx]
@@ -93,10 +96,11 @@ def field(path, idx):
     return None
 
 
-def nine_cells():
+def nine_cells(base=None):
+    base = base or BASE
     def one(p):
-        run = sorted(x for x in hrefs(f"{BASE}{p}/r/") if x.startswith("20"))[-1]
-        g = ec.codes_new_from_message(get(f"{BASE}{p}/r/{run}s/PT000H00M.grib2"))
+        run = sorted(x for x in hrefs(f"{base}{p}/r/") if x.startswith("20"))[-1]
+        g = ec.codes_new_from_message(get(f"{base}{p}/r/{run}s/PT000H00M.grib2"))
         v = ec.codes_get_values(g)
         ec.codes_release(g)
         return v
@@ -137,6 +141,78 @@ def compute_model(run):
             base9.append(b)
         out.append({"cells": base9, "cl_low": extra["CLCL"][s], "cl_tot": extra["CLCT"][s]})
     return out
+
+
+def latest_run_eu():
+    p = BASE_EU + "CLC/lvt1/150/lv1/74/r/"
+    for run in reversed(sorted(x for x in hrefs(p) if x.startswith("20"))):
+        try:
+            if "PT120H00M.grib2" in hrefs(f"{p}{run}s/"):       # nur Laeufe 00/06/12/18 reichen bis +120 h
+                return run.rstrip("/")
+        except Exception:
+            continue
+    raise RuntimeError("kein vollstaendiger ICON-EU-Lauf")
+
+
+def compute_model_eu(run):
+    cells = nine_cells(BASE_EU)
+    with ThreadPoolExecutor(max_workers=8) as ex:
+        hl = list(range(75, EU_LEVELS[-1] - 1, -1))
+        hh = dict(zip(hl, ex.map(lambda l: field(f"HHL/lvt1/150/lv1/{l}/r/{run}/s/PT000H00M.grib2", cells, BASE_EU), hl)))
+        if any(v is None for v in hh.values()):
+            raise RuntimeError("HHL (EU) unvollstaendig")
+        jobs = [(l, s) for l in EU_LEVELS for s in EU_STEPS]
+        clc = dict(zip(jobs, ex.map(lambda ls: field(f"CLC/lvt1/150/lv1/{ls[0]}/r/{run}/s/PT{ls[1]:03d}H00M.grib2", cells, BASE_EU), jobs)))
+        extra = {}
+        for p in ("CLCL", "CLCT"):
+            vals = list(ex.map(lambda s: field(f"{p}/r/{run}/s/PT{s:03d}H00M.grib2", cells[:1], BASE_EU), EU_STEPS))
+            extra[p] = [None if v is None else float(v[0]) for v in vals]
+    out = []
+    for k, s in enumerate(EU_STEPS):
+        base9 = []
+        for c in range(9):
+            b = NONE
+            for l in EU_LEVELS:
+                v = clc[(l, s)]
+                if v is not None and v[c] >= 50.0:
+                    b = max(0, int(round((hh[l + 1][c] - hh[75][c]) * M2FT / 100.0)) * 100)
+                    break
+            base9.append(b)
+        out.append({"s": s, "cells": base9, "cl_low": extra["CLCL"][k], "cl_tot": extra["CLCT"][k]})
+    return out
+
+
+def eu_hours(d2_end):
+    """Stunden nach dem Ende von ICON-D2: Basis aus ICON-EU (gleiches Verfahren: 3x3, 25. Perzentil, Median ueber die Nachbar-Zeitschritte)."""
+    cache = jload("model_cache_eu.json", {})
+    try:
+        run = latest_run_eu()
+        if cache.get("run") != run:
+            log("neuer ICON-EU-Lauf", run, "- rechne ...")
+            cache = {"run": run, "model": compute_model_eu(run)}
+            jsave("model_cache_eu.json", cache)
+    except Exception as e:
+        log("ICON-EU fehlgeschlagen, nutze Cache:", e)
+    if not cache.get("model"):
+        return [], None
+    t0e = datetime.strptime(cache["run"].replace("%3A", ":"), "%Y-%m-%dT%H:%M").replace(tzinfo=timezone.utc)
+    m = cache["model"]
+    raw = [int(np.percentile(x["cells"], 25, method="lower")) for x in m]
+    sm = smooth(raw)
+    steps = [x["s"] for x in m]
+    out = []
+    T = d2_end + timedelta(hours=1)
+    while T <= t0e + timedelta(hours=steps[-1]):
+        h = (T - t0e).total_seconds() / 3600
+        k = min(range(len(steps)), key=lambda i: (abs(steps[i] - h), steps[i]))
+        if abs(steps[k] - h) <= 1.5:
+            f = sm[k]
+            out.append({"t": iso(T), "basis_ft": f, "basis_roh_ft": raw[k], "basis_glatt_ft": f, "basis_guard": False,
+                        "basis_klasse": klasse(f), "ceil_ft": None if f >= 8500 else f, "modell": "ICON-EU",
+                        "cl_low": None if m[k]["cl_low"] is None else round(m[k]["cl_low"]),
+                        "cl_tot": None if m[k]["cl_tot"] is None else round(m[k]["cl_tot"])})
+        T += timedelta(hours=1)
+    return out, iso(t0e)
 
 
 def smooth(raw):
@@ -474,11 +550,18 @@ def main():
         hours.append({
             "t": iso(t0 + timedelta(hours=s)),
             "basis_ft": f, "basis_roh_ft": raw[s], "basis_glatt_ft": sm[s], "basis_guard": guard[s],
-            "basis_klasse": klasse(f),
+            "basis_klasse": klasse(f), "modell": "ICON-D2",
             "ceil_ft": None if f >= 9000 else f,          # Alias fuer aeltere Kartenversionen
             "cl_low": None if model[s]["cl_low"] is None else round(model[s]["cl_low"]),
             "cl_tot": None if model[s]["cl_tot"] is None else round(model[s]["cl_tot"]),
         })
+
+    eu_lauf = None
+    try:
+        eh, eu_lauf = eu_hours(t0 + timedelta(hours=STEPS[-1]))
+        hours.extend(eh)
+    except Exception as e:
+        log("ICON-EU-Teil fehlgeschlagen:", e)
 
     # ---- 6. Verifikation: Log der naechsten 6 h, Vergleich aktueller METAR gegen frueher abgegebene Prognosen
     vis_fc = om_vis()
@@ -514,6 +597,7 @@ def main():
         "quelle": "DWD ICON-D2 (opendata.dwd.de)",
         "lauf": iso(t0),
         "stand": iso(now),
+        "eu_lauf": eu_lauf,
         "gitterpunkt": {"lat": LAT, "lon": LON, "hoehe_m": ELEV, "zellen": 9},
         "basis_hinweis": "Basis = unterste Modellschicht mit Bedeckung >= 50 % (ft ueber Grund), 3x3-Punkte 25. Perzentil, Median +-1 h; 9999 = keine bis 8000 ft",
         "basis_guard_aktiv": bool(guard_active),
