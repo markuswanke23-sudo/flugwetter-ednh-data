@@ -22,5 +22,5 @@ jobs:
         run: |
           git config user.name "icond2-bot"
           git config user.email "icond2-bot@users.noreply.github.com"
-          git add icond2.json
+          git add -A *.json
           git diff --cached --quiet || (git commit -m "ICON-D2 Update" && git push)
