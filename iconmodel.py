@@ -2,7 +2,17 @@
 
 Fehlende Felder werden NICHT uebersprungen (das waere optimistisch): Fehlt eine Schicht unterhalb der gefundenen Basis,
 ist der Wert fuer diesen Punkt/Zeitschritt 'unbekannt' (None). Unvollstaendige Modelle werden nicht gecacht.
+
+Laufzeit (Ergebnis identisch zum frueheren Verfahren, siehe tests/test_iconmodel_equiv.py):
+- Gittergeometrie (CLAT, CLON -> Zellindizes) und HHL (Schichthoehen) sind statisch: grid_cache.json (7 Tage, Gittergroessen-Pruefung).
+- Je Zeitschritt werden die Schichten von unten nach oben geladen; sobald alle Zellen eine Basis haben, werden hoehere Schichten nicht mehr geholt.
+- Nach dem Hauptdurchgang werden fehlende Felder gezielt nachgeladen (kurze Pause), nicht der ganze Lauf wiederholt.
+- Teil-Checkpoint (model_partial.json): bei Abbruch/Timeout setzt der naechste Lauf desselben Modelllaufs dort fort.
 """
+import json
+import os
+import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 
@@ -20,11 +30,25 @@ EU_STEPS = list(range(36, 79)) + list(range(81, 121, 3))             # stuendlic
 STEPS = list(range(0, 49))
 LEVELS = list(range(65, 39, -1))                                     # Schichten 65 (unten) .. 40 (~8100 ft ueber Grund)
 LAT, LON = 48.01, 10.60
+OUTDIR = "."
+GRID_FILE = "grid_cache.json"
+PARTIAL_FILE = "model_partial.json"
+GRID_TTL_DAYS = 7
+RETRY_PAUSE_S = 5
+THREADS = 8
+GRID_VERSION = 1
+_sleep = time.sleep         # fuer Tests ersetzbar
 
 
-def configure(cfg):
-    global LAT, LON
+def configure(cfg, outdir=None):
+    global LAT, LON, OUTDIR, GRID_TTL_DAYS, RETRY_PAUSE_S, THREADS
     LAT, LON = cfg["platz"]["lat"], cfg["platz"]["lon"]
+    if outdir is not None:
+        OUTDIR = outdir
+    m = cfg.get("modell", {})
+    GRID_TTL_DAYS = m.get("grid_cache_tage", GRID_TTL_DAYS)
+    RETRY_PAUSE_S = m.get("nachlade_pause_s", RETRY_PAUSE_S)
+    THREADS = m.get("threads", THREADS)
 
 
 def get(url, timeout=90):
@@ -46,19 +70,40 @@ def latest_run():
     raise RuntimeError("kein vollstaendiger ICON-D2-Lauf")
 
 
+def grib_values(path, base=None):
+    """Ganzes GRIB-Feld holen (3 Versuche) -> Wertefeld; wirft bei Fehlschlag."""
+    g = ec.codes_new_from_message(net.get((base or BASE) + path, 90, retries=3))
+    try:
+        return ec.codes_get_values(g)
+    finally:
+        ec.codes_release(g)
+
+
 def field(path, idx, base=None):
     """GRIB-Feld holen (3 Versuche), Werte an den Indizes idx. None bei Fehlschlag."""
     try:
-        g = ec.codes_new_from_message(net.get((base or BASE) + path, 90, retries=3))
-        v = ec.codes_get_values(g)
-        ec.codes_release(g)
-        return v[idx]
+        return grib_values(path, base)[idx]
     except Exception:  # noqa: BLE001
         return None
 
 
-def nine_cells(base=None):
-    base = base or BASE
+class GridChanged(Exception):
+    """Das Gitter des DWD hat eine andere Groesse als im grid_cache.json: Zellindizes/HHL sind ungueltig."""
+
+
+def cells_at(path, idx, base, n):
+    """Wie field(), aber mit Gittergroessen-Pruefung gegen den Cache (n Punkte). None bei Abruffehler, GridChanged bei anderer Groesse."""
+    try:
+        v = grib_values(path, base)
+    except Exception:  # noqa: BLE001
+        return None
+    if n is not None and len(v) != n:
+        raise GridChanged(f"{path}: {len(v)} Punkte statt {n}")
+    return v[idx]
+
+
+def _latlon(base):
+    """Breiten-/Laengengrad (Grad) aller Gitterpunkte (CLAT/CLON, statisch)."""
 
     def one(p):
         run = sorted(x for x in hrefs(f"{base}{p}/r/") if x.startswith("20"))[-1]
@@ -70,37 +115,37 @@ def nine_cells(base=None):
     la, lo = one("CLAT"), one("CLON")
     if np.abs(la).max() < 3:
         la, lo = np.degrees(la), np.degrees(lo)
-    d = (la - LAT) ** 2 + ((lo - LON) * np.cos(np.radians(LAT))) ** 2
-    return np.argsort(d)[:9]
+    return la, lo
 
 
 RING_KM = 10.0
 RING_NAMES = ("N", "O", "S", "W")
 
 
-def grid_cells(base=None):
-    """(9 Kernpunkte um EDNH, 4 Ringpunkte N/O/S/W in ~10 km). Der Ring kostet keinen zusaetzlichen Download (gleiche GRIB-Dateien)."""
-    base = base or BASE
+def _core(la, lo):
+    d = (la - LAT) ** 2 + ((lo - LON) * np.cos(np.radians(LAT))) ** 2
+    return np.argsort(d)[:9]
 
-    def one(p):
-        run = sorted(x for x in hrefs(f"{base}{p}/r/") if x.startswith("20"))[-1]
-        g = ec.codes_new_from_message(get(f"{base}{p}/r/{run}s/PT000H00M.grib2"))
-        v = ec.codes_get_values(g)
-        ec.codes_release(g)
-        return v
 
-    la, lo = one("CLAT"), one("CLON")
-    if np.abs(la).max() < 3:
-        la, lo = np.degrees(la), np.degrees(lo)
+def _ring(la, lo):
     kx = np.cos(np.radians(LAT))
 
     def nearest(lat, lon):
         return int(np.argmin((la - lat) ** 2 + ((lo - lon) * kx) ** 2))
 
-    core = np.argsort((la - LAT) ** 2 + ((lo - LON) * kx) ** 2)[:9]
     dlat, dlon = RING_KM / 111.2, RING_KM / (111.2 * kx)
-    ring = [nearest(LAT + dlat, LON), nearest(LAT, LON + dlon), nearest(LAT - dlat, LON), nearest(LAT, LON - dlon)]
-    return core, np.array(ring)
+    return np.array([nearest(LAT + dlat, LON), nearest(LAT, LON + dlon), nearest(LAT - dlat, LON), nearest(LAT, LON - dlon)])
+
+
+def nine_cells(base=None):
+    la, lo = _latlon(base or BASE)
+    return _core(la, lo)
+
+
+def grid_cells(base=None):
+    """(9 Kernpunkte um EDNH, 4 Ringpunkte N/O/S/W in ~10 km). Der Ring kostet keinen zusaetzlichen Download (gleiche GRIB-Dateien)."""
+    la, lo = _latlon(base or BASE)
+    return _core(la, lo), _ring(la, lo)
 
 
 def _scan(levels, step, clc, hh, hh_ground, c):
@@ -114,24 +159,188 @@ def _scan(levels, step, clc, hh, hh_ground, c):
     return NONE_FT
 
 
+# ------------------------------------------------------------------ statische Gitterdaten (grid_cache.json)
+def _jload(name, default):
+    try:
+        with open(os.path.join(OUTDIR, name), encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:  # noqa: BLE001
+        return default
+
+
+def _jsave(name, obj):
+    tmp = os.path.join(OUTDIR, name + ".tmp")
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(obj, f, separators=(",", ":"))
+    os.replace(tmp, os.path.join(OUTDIR, name))
+
+
+def _static(kind, base, run, hhl_levels, geometry):
+    """Statische Daten eines Modells: {'cells': [Indizes], 'hhl': {Schicht: [Werte je Zelle]}, 'n': Gitterpunkte, 'cached': bool}.
+    Aus grid_cache.json, wenn juenger als GRID_TTL_DAYS und Platz/Ring/Schichten unveraendert; sonst neu geholt und gespeichert.
+    geometry(la, lo) -> Zellindizes (Kern + ggf. Ring)."""
+    key = {"lat": LAT, "lon": LON, "ring_km": RING_KM, "hhl": list(hhl_levels), "version": GRID_VERSION}
+    gc = _jload(GRID_FILE, {})
+    e = gc.get(kind)
+    if e and e.get("key") == key and time.time() - e.get("saved", 0) < GRID_TTL_DAYS * 86400 and e.get("cells") and e.get("hhl"):
+        return {"cells": np.array(e["cells"]), "hhl": {int(l): np.array(v) for l, v in e["hhl"].items()}, "n": e["n"], "cached": True}
+    la, lo = _latlon(base)
+    cells = np.array(geometry(la, lo))
+    with ThreadPoolExecutor(max_workers=THREADS) as ex:
+        paths = {l: f"HHL/lvt1/150/lv1/{l}/r/{run}/s/PT000H00M.grib2" for l in hhl_levels}
+        got = dict(zip(hhl_levels, ex.map(lambda l: field(paths[l], cells, base), hhl_levels)))
+        miss = [l for l in hhl_levels if got[l] is None]
+        if miss:                                       # gezielter Nachlauf der fehlenden Schichten
+            _sleep(RETRY_PAUSE_S)
+            got.update(zip(miss, ex.map(lambda l: field(paths[l], cells, base), miss)))
+    if any(v is None for v in got.values()):
+        raise RuntimeError("HHL unvollstaendig" if kind == "d2" else "HHL (EU) unvollstaendig")
+    gc[kind] = {"key": key, "saved": time.time(), "n": int(len(la)), "cells": [int(c) for c in cells],
+                "hhl": {str(l): [float(x) for x in v] for l, v in got.items()}}
+    _jsave(GRID_FILE, gc)
+    return {"cells": cells, "hhl": got, "n": int(len(la)), "cached": False}
+
+
+def _drop_static(kind):
+    gc = _jload(GRID_FILE, {})
+    if gc.pop(kind, None) is not None:
+        _jsave(GRID_FILE, gc)
+
+
+# ------------------------------------------------------------------ Teil-Checkpoint (model_partial.json)
+class Partial:
+    """Bereits geholte Felder eines Modelllaufs. Wird beim Abbruch (Timeout/Fehler) vom naechsten Lauf desselben Modelllaufs fortgesetzt."""
+
+    def __init__(self, kind, run, cells):
+        self.kind, self.run, self.cells = kind, run, [int(c) for c in cells]
+        self.clc, self.extra = {}, {}
+        self._lock = threading.Lock()
+        self._dirty = 0
+        e = _jload(PARTIAL_FILE, {}).get(kind) or {}
+        if e.get("run") == run and e.get("cells") == self.cells:
+            self.clc = {tuple(int(x) for x in k.split(",")): v for k, v in e.get("clc", {}).items()}
+            self.extra = {tuple(k.split(",")[:1]) + (int(k.split(",")[1]),): v for k, v in e.get("extra", {}).items()}
+
+    def put_clc(self, key, v):
+        with self._lock:
+            self.clc[key] = [float(x) for x in v]
+            self._dirty += 1
+
+    def put_extra(self, key, v):
+        with self._lock:
+            self.extra[key] = float(v)
+            self._dirty += 1
+
+    def save(self, force=False):
+        with self._lock:
+            if not self._dirty and not force:
+                return
+            allp = _jload(PARTIAL_FILE, {})
+            allp[self.kind] = {"run": self.run, "cells": self.cells, "clc": {f"{l},{s}": v for (l, s), v in self.clc.items()},
+                               "extra": {f"{p},{s}": v for (p, s), v in self.extra.items()}}
+            _jsave(PARTIAL_FILE, allp)
+            self._dirty = 0
+
+    def clear(self):
+        """Modell komplett: Checkpoint dieses Modells entfernen."""
+        with self._lock:
+            _clear_partial(self.kind)
+
+
+def _load_fields(kind, base, run, levels, steps, hhl_levels, geometry):
+    """Holt alle Felder eines Modelllaufs. -> (cells, hh, clc, extra).
+    clc[(Schicht, Schritt)] = Werte je Zelle oder None (fehlt); Schichten ueber der Basis aller Zellen werden nicht geholt."""
+    st = _static(kind, base, run, hhl_levels, geometry)
+    for attempt in (1, 2):
+        try:
+            return _fetch_fields(kind, base, run, levels, steps, st)
+        except GridChanged as e:
+            if attempt == 2:
+                raise
+            net.log(f"Gitter von {kind} hat sich geaendert ({e}) - statische Daten neu holen")
+            _drop_static(kind)
+            _clear_partial(kind)
+            st = _static(kind, base, run, hhl_levels, geometry)
+
+
+def _clear_partial(kind):
+    allp = _jload(PARTIAL_FILE, {})
+    if allp.pop(kind, None) is not None:
+        if allp:
+            _jsave(PARTIAL_FILE, allp)
+        else:
+            try:
+                os.remove(os.path.join(OUTDIR, PARTIAL_FILE))
+            except OSError:
+                pass
+
+
+def _fetch_fields(kind, base, run, levels, steps, st):
+    cells, n = st["cells"], st["n"]
+    part = Partial(kind, run, cells)
+    clc, tried = {}, set()
+    extra = dict(part.extra)
+
+    def get_clc(l, s):
+        k = (l, s)
+        if k in part.clc:
+            return part.clc[k]
+        v = cells_at(f"CLC/lvt1/150/lv1/{l}/r/{run}/s/PT{s:03d}H00M.grib2", cells, base, n)
+        tried.add(k)
+        if v is not None:
+            part.put_clc(k, v)
+        return v
+
+    def load_step(s):
+        """Schichten von unten nach oben; Ende, sobald alle Zellen eine Basis (>= 50 %) haben."""
+        found = np.zeros(len(cells), dtype=bool)
+        for l in levels:
+            v = get_clc(l, s)
+            clc[(l, s)] = v
+            if v is not None:
+                found |= np.asarray(v) >= 50.0
+                if found.all():
+                    break
+        part.save()
+
+    def get_extra(p, s):
+        v = cells_at(f"{p}/r/{run}/s/PT{s:03d}H00M.grib2", cells[:1], base, n)
+        if v is not None:
+            part.put_extra((p, s), v[0])
+            extra[(p, s)] = float(v[0])
+
+    with ThreadPoolExecutor(max_workers=THREADS) as ex:
+        list(ex.map(load_step, steps))
+        todo = [(p, s) for p in ("CLCL", "CLCT") for s in steps if (p, s) not in extra]
+        list(ex.map(lambda ps: get_extra(*ps), todo))
+        # gezielter Nachlade-Durchgang: nur Felder, die im Hauptdurchgang fehlten
+        miss_clc = [k for k, v in clc.items() if v is None]
+        miss_extra = [(p, s) for p in ("CLCL", "CLCT") for s in steps if (p, s) not in extra]
+        if miss_clc or miss_extra:
+            net.log(f"{kind}: {len(miss_clc) + len(miss_extra)} Felder fehlen - Nachladen nach {RETRY_PAUSE_S} s")
+            _sleep(RETRY_PAUSE_S)
+
+            def redo(k):
+                v = cells_at(f"CLC/lvt1/150/lv1/{k[0]}/r/{run}/s/PT{k[1]:03d}H00M.grib2", cells, base, n)
+                if v is not None:
+                    part.put_clc(k, v)
+                    clc[k] = v
+            list(ex.map(redo, miss_clc))
+            list(ex.map(lambda ps: get_extra(*ps), miss_extra))
+    part.save(force=True)
+    complete = all(v is not None for v in clc.values()) and all((p, s) in extra for p in ("CLCL", "CLCT") for s in steps)
+    if complete:
+        part.clear()
+    return cells, st["hhl"], clc, extra
+
+
 def compute_model(run):
-    core, ring = grid_cells()
-    cells = np.concatenate([core, ring])
-    with ThreadPoolExecutor(max_workers=8) as ex:
-        hl = list(range(66, LEVELS[-1] - 1, -1))
-        hh = dict(zip(hl, ex.map(lambda l: field(f"HHL/lvt1/150/lv1/{l}/r/{run}/s/PT000H00M.grib2", cells), hl)))
-        if any(v is None for v in hh.values()):
-            raise RuntimeError("HHL unvollstaendig")
-        jobs = [(l, s) for l in LEVELS for s in STEPS]
-        clc = dict(zip(jobs, ex.map(lambda ls: field(f"CLC/lvt1/150/lv1/{ls[0]}/r/{run}/s/PT{ls[1]:03d}H00M.grib2", cells), jobs)))
-        extra = {}
-        for p in ("CLCL", "CLCT"):
-            vals = list(ex.map(lambda s: field(f"{p}/r/{run}/s/PT{s:03d}H00M.grib2", cells[:1]), STEPS))
-            extra[p] = [None if v is None else float(v[0]) for v in vals]
+    cells, hh, clc, extra = _load_fields("d2", BASE, run, LEVELS, STEPS, list(range(66, LEVELS[-1] - 1, -1)),
+                                         lambda la, lo: np.concatenate([_core(la, lo), _ring(la, lo)]))
     out = []
     for s in STEPS:
         sc = [_scan(LEVELS, s, clc, hh, hh[66], c) for c in range(13)]
-        out.append({"cells": sc[:9], "ring": sc[9:], "cl_low": extra["CLCL"][s], "cl_tot": extra["CLCT"][s]})
+        out.append({"cells": sc[:9], "ring": sc[9:], "cl_low": extra.get(("CLCL", s)), "cl_tot": extra.get(("CLCT", s))})
     return out
 
 
@@ -147,20 +356,10 @@ def latest_run_eu():
 
 
 def compute_model_eu(run):
-    cells = nine_cells(BASE_EU)
-    with ThreadPoolExecutor(max_workers=8) as ex:
-        hl = list(range(75, EU_LEVELS[-1] - 1, -1))
-        hh = dict(zip(hl, ex.map(lambda l: field(f"HHL/lvt1/150/lv1/{l}/r/{run}/s/PT000H00M.grib2", cells, BASE_EU), hl)))
-        if any(v is None for v in hh.values()):
-            raise RuntimeError("HHL (EU) unvollstaendig")
-        jobs = [(l, s) for l in EU_LEVELS for s in EU_STEPS]
-        clc = dict(zip(jobs, ex.map(lambda ls: field(f"CLC/lvt1/150/lv1/{ls[0]}/r/{run}/s/PT{ls[1]:03d}H00M.grib2", cells, BASE_EU), jobs)))
-        extra = {}
-        for p in ("CLCL", "CLCT"):
-            vals = list(ex.map(lambda s: field(f"{p}/r/{run}/s/PT{s:03d}H00M.grib2", cells[:1], BASE_EU), EU_STEPS))
-            extra[p] = [None if v is None else float(v[0]) for v in vals]
-    return [{"s": s, "cells": [_scan(EU_LEVELS, s, clc, hh, hh[75], c) for c in range(9)], "cl_low": extra["CLCL"][k], "cl_tot": extra["CLCT"][k]}
-            for k, s in enumerate(EU_STEPS)]
+    cells, hh, clc, extra = _load_fields("eu", BASE_EU, run, EU_LEVELS, EU_STEPS, list(range(75, EU_LEVELS[-1] - 1, -1)),
+                                         lambda la, lo: _core(la, lo))
+    return [{"s": s, "cells": [_scan(EU_LEVELS, s, clc, hh, hh[75], c) for c in range(9)], "cl_low": extra.get(("CLCL", s)), "cl_tot": extra.get(("CLCT", s))}
+            for s in EU_STEPS]
 
 
 def is_complete(model):

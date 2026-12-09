@@ -12,6 +12,7 @@ import json
 import os
 import statistics
 import sys
+import time
 from datetime import datetime, timedelta, timezone
 
 import assess
@@ -32,6 +33,7 @@ from net import log
 
 CFG = fwconfig.load()
 OUT = sys.argv[1] if len(sys.argv) > 1 else "."
+T_START = time.time()          # Laufbeginn: Grundlage fuer das Auslassen von ICON-EU nach langem ICON-D2-Lauf
 
 
 def jload(name, default):
@@ -73,11 +75,17 @@ def load_model_d2(status):
     return cache
 
 
-def load_model_eu():
+def load_model_eu(status=None, t_start=None):
+    """ICON-EU nur ab Stunde d2_ende noetig. Hat ICON-D2 in diesem Lauf schon laenger als 'eu_ueberspringen_nach_min' gebraucht, wird ein
+    neuer EU-Lauf ausgelassen (alter Cache bleibt; der naechste, dann schnelle Lauf holt ihn), damit der Gesamtlauf nicht ausufert."""
     cache = jload("model_cache_eu.json", {})
     try:
         run = im.latest_run_eu()
-        if cache.get("run") != run:
+        if cache.get("run") != run and t_start is not None and (time.time() - t_start) / 60 > CFG["modell"]["eu_ueberspringen_nach_min"]:
+            log("ICON-EU-Lauf", run, f"uebersprungen: ICON-D2 hat schon {(time.time() - t_start) / 60:.0f} min gebraucht")
+            if status is not None:
+                status["eu_uebersprungen"] = run
+        elif cache.get("run") != run:
             log("neuer ICON-EU-Lauf", run, "- rechne ...")
             model = im.compute_model_eu(run)
             if im.is_complete(model):
@@ -109,7 +117,7 @@ def satellite_log(sat, now):
 def main():
     now = datetime.now(timezone.utc)
     status = {}
-    im.configure(CFG)
+    im.configure(CFG, OUT)
     prev = jload("icond2.json", {})
 
     d2 = load_model_d2(status)
@@ -119,7 +127,7 @@ def main():
     t0 = im.run_time(d2["run"])
     base_samples = im.samples_d2(d2["model"], t0)
     d2_end = t0 + timedelta(hours=im.STEPS[-1])
-    eu = load_model_eu()
+    eu = load_model_eu(status, T_START)
     t0e = None
     if eu.get("model"):
         t0e = im.run_time(eu["run"])
