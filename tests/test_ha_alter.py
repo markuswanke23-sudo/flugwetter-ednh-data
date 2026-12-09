@@ -13,7 +13,7 @@ jinja2 = pytest.importorskip("jinja2")
 
 HERE = os.path.dirname(__file__)
 PKG = os.path.join(HERE, "..", "ha", "flugwetter_alter.yaml")
-STAND = "sensor.flugwetter_icond2_stand"
+STAND = "sensor.flugwetter_icon_d2_stand"
 NOW = datetime(2026, 12, 9, 12, 0, tzinfo=timezone.utc)
 
 
@@ -66,7 +66,7 @@ def test_alter_in_minuten(pkg):
 
 def _bin(pkg, name, stand_min=None, stand="x", info=None, krit=None):
     st = {STAND: stand_vor(stand_min) if stand_min is not None else stand,
-          "sensor.flugwetter_icond2_alter": alter(pkg, stand_vor(stand_min) if stand_min is not None else stand)}
+          "sensor.flugwetter_icon_d2_alter": alter(pkg, stand_vor(stand_min) if stand_min is not None else stand)}
     if info is not None:
         st["sensor.flugwetter_schwelle_info"] = str(info)
     if krit is not None:
