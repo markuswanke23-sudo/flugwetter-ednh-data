@@ -48,6 +48,7 @@ template:
   - binary_sensor:
       - name: Flugwetter Daten Info
         unique_id: flugwetter_daten_info
+        delay_on: "00:05:00"
         state: >-
           {% set a = states('sensor.flugwetter_icond2_alter') | float(999) %}
           {% set i = states('sensor.flugwetter_schwelle_info') | float(95) %}
@@ -55,12 +56,14 @@ template:
           {{ i <= a < k }}
       - name: Flugwetter Daten Kritisch
         unique_id: flugwetter_daten_kritisch
+        delay_on: "00:05:00"
         state: >-
           {% set a = states('sensor.flugwetter_icond2_alter') | float(999) %}
           {% set k = states('sensor.flugwetter_schwelle_kritisch') | float(180) %}
           {{ a >= k or states('sensor.flugwetter_icond2_stand') in ['unknown', 'unavailable', 'none', ''] }}
       - name: Flugwetter Quellen Ausfall
         unique_id: flugwetter_quellen_ausfall
+        delay_on: "00:05:00"
         state: "{{ states('sensor.flugwetter_quellenstatus') == 'kritisch' }}"
         attributes:
           ausgefallen: "{{ state_attr('sensor.flugwetter_quellenstatus', 'ausgefallen') | default([], true) | join(', ') }}"
