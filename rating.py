@@ -141,7 +141,7 @@ def base_klasse(ft, cfg):
     if ft is None:
         return None
     if ft >= NONE_FT:
-        return ">3000"
+        return f">{int(cfg['klassen']['basis_ft'][-1])}"
     return class_label(ft, cfg["klassen"]["basis_ft"], lambda x: f"{int(x)}")
 
 
@@ -305,7 +305,7 @@ def rate_hour(cfg, h):
     }
     if lead < st["runde_p_ab_lead_h"]:
         if qb is not None:
-            out["basis_ft"] = None if qb >= cfg["klassen"]["basis_ft"][-1] else int(round(qb / 100.0) * 100)
+            out["basis_ft"] = None if qb >= cfg["klassen"].get("basis_genau_bis_ft", 3000) else int(round(qb / (500.0 if qb >= 3000 else 100.0)) * (500 if qb >= 3000 else 100))
         if qv is not None:
             out["sicht_km"] = round(qv * 2) / 2
     if wind:

@@ -28,7 +28,8 @@
   },
 
   "klassen": {
-    "basis_ft": [500, 1000, 1500, 2000, 3000],
+    "basis_ft": [500, 1000, 1500, 2000, 3000, 4000, 5000],
+    "basis_genau_bis_ft": 5000,
     "sicht_km": [1.0, 2.0, 5.0, 8.0, 9.95],
     "sicht_anzeige_km": [2.0, 5.0, 8.0],
     "basis_keine_ft": 9999

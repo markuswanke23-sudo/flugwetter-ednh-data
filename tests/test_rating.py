@@ -106,3 +106,13 @@ def test_windows_only_full_hours_inside_day():
     assert w["gruen"]["stunden"] == 9
     # die Teilstunde 06-07 zaehlt nur fuers Gelb (nicht rot), nie fuers Gruen
     assert w["n_gruen"] == 9
+
+
+def test_basis_klassen_ueber_3000_ft():
+    """Oberhalb 3000 ft gibt es Bereiche statt nur '>3000'; Einzelwert (gerundet) nur bis 3000 ft."""
+    assert rt.base_klasse(2500, CFG) == "2000–3000"
+    assert rt.base_klasse(3500, CFG) == "3000–4000"
+    assert rt.base_klasse(4500, CFG) == "4000–5000"
+    assert rt.base_klasse(6000, CFG) == ">5000"
+    assert rt.base_klasse(9999, CFG) == ">5000"
+    assert CFG["klassen"]["basis_genau_bis_ft"] == 5000
