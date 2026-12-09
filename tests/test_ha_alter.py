@@ -6,6 +6,8 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
+import fwconfig
+
 yaml = pytest.importorskip("yaml")
 jinja2 = pytest.importorskip("jinja2")
 
@@ -91,7 +93,7 @@ def test_schwellen_kommen_aus_der_rest_quelle(pkg):
 
 
 def test_standardschwellen_entsprechen_der_konfiguration(pkg):
-    cfg = json.load(open(os.path.join(HERE, "..", "pipeline", "flugwetter_config.json"), encoding="utf-8"))["betrieb"]
+    cfg = fwconfig.load()["betrieb"]
     txt = open(PKG, encoding="utf-8").read()
     assert re.search(r"'ha_info_min', (\d+)\)", txt).group(1) == str(cfg["ha_info_min"])
     assert re.search(r"'alter_veraltet_min', (\d+)\)", txt).group(1) == str(cfg["alter_veraltet_min"])

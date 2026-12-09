@@ -226,11 +226,7 @@ def test_shadow_ceiling_loggt_einmal_je_lauf_und_faengt_fehler(monkeypatch, tmp_
 
 
 def test_auswertung_ceiling():
-    sys_path = os.path.join(os.path.dirname(__file__), "..", "tools")
-    import importlib.util
-    spec = importlib.util.spec_from_file_location("auswerten_ceiling", os.path.join(sys_path, "auswerten_ceiling.py"))
-    m = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(m)
+    import auswerten_ceiling as m
     entries = [{"run": "R", "steps": [
         {"s": 1, "clc_med": 2000, "ceil_med": 1200, "clc_min": 2000, "ceil_min": 1200},     # CEILING schlechter als gruen (1500)
         {"s": 2, "clc_med": 1200, "ceil_med": 1800, "clc_min": 1200, "ceil_min": 1800},     # CEILING besser
