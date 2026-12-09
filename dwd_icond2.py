@@ -75,6 +75,31 @@ def load_model_d2(status):
     return cache
 
 
+def shadow_ceiling(d2, now):
+    """Schattenbetrieb: ICON-D2-Feld CEILING neben der CLC>=50%-Basis in ceiling_compare.json protokollieren (Auswertung: tools/auswerten_ceiling.py).
+    Hat keinen Einfluss auf die Bewertung; jeder Fehler wird nur geloggt. Einmal je Modelllauf; wird ausgelassen, wenn der Lauf schon zu lange dauert."""
+    try:
+        if not d2.get("model") or not d2.get("komplett", True):
+            return
+        logf = jload("ceiling_compare.json", [])
+        if any(e.get("run") == d2["run"] for e in logf):
+            return
+        if (time.time() - T_START) / 60 > CFG["modell"]["eu_ueberspringen_nach_min"]:
+            log("CEILING-Vergleich ausgelassen (Lauf dauert schon zu lange)")
+            return
+        e = im.ceiling_shadow(d2["run"], d2["model"])
+        if not e:
+            log("CEILING-Vergleich: keine Daten")
+            return
+        e["logged"] = iso(now)
+        cut = iso(now - timedelta(days=CFG["modell"]["ceiling_log_tage"]))
+        logf = [x for x in logf if x.get("logged", "") >= cut] + [e]
+        jsave("ceiling_compare.json", logf)
+        log("CEILING-Vergleich geloggt:", d2["run"], len(e["steps"]), "Schritte")
+    except Exception as ex:  # noqa: BLE001
+        log("CEILING-Vergleich fehlgeschlagen (ohne Folgen):", repr(ex))
+
+
 def load_model_eu(status=None, t_start=None):
     """ICON-EU nur ab Stunde d2_ende noetig. Hat ICON-D2 in diesem Lauf schon laenger als 'eu_ueberspringen_nach_min' gebraucht, wird ein
     neuer EU-Lauf ausgelassen (alter Cache bleibt; der naechste, dann schnelle Lauf holt ihn), damit der Gesamtlauf nicht ausufert."""
@@ -121,6 +146,7 @@ def main():
     prev = jload("icond2.json", {})
 
     d2 = load_model_d2(status)
+    shadow_ceiling(d2, now)
     if not d2.get("model"):
         log("kein ICON-D2-Modell verfuegbar")
         return write_failure(now, prev, "ICON-D2 nicht verfuegbar")

@@ -153,7 +153,8 @@
     "grid_cache_tage": 7,
     "nachlade_pause_s": 5,
     "threads": 8,
-    "eu_ueberspringen_nach_min": 25
+    "eu_ueberspringen_nach_min": 25,
+    "ceiling_log_tage": 14
   },
 
   "dichtehoehe": { "gelb_ueber_platz_ft": 1500, "rot_ueber_platz_ft": 3000 }

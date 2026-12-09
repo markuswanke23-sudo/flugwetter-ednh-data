@@ -70,13 +70,28 @@ def latest_run():
     raise RuntimeError("kein vollstaendiger ICON-D2-Lauf")
 
 
-def grib_values(path, base=None):
-    """Ganzes GRIB-Feld holen (3 Versuche) -> Wertefeld; wirft bei Fehlschlag."""
-    g = ec.codes_new_from_message(net.get((base or BASE) + path, 90, retries=3))
+_ec_lock = threading.Lock()
+_ec_ready = False           # eccodes laedt seine Definitionen beim ersten Dekodieren; das ist nicht thread-sicher ("flex scanner internal error")
+
+
+def _decode(data):
+    g = ec.codes_new_from_message(data)
     try:
         return ec.codes_get_values(g)
     finally:
         ec.codes_release(g)
+
+
+def grib_values(path, base=None):
+    """Ganzes GRIB-Feld holen (3 Versuche) -> Wertefeld; wirft bei Fehlschlag. Der Abruf laeuft parallel, nur das ERSTE Dekodieren ist serialisiert."""
+    global _ec_ready
+    data = net.get((base or BASE) + path, 90, retries=3)
+    if not _ec_ready:
+        with _ec_lock:
+            v = _decode(data)
+            _ec_ready = True
+            return v
+    return _decode(data)
 
 
 def field(path, idx, base=None):
@@ -360,6 +375,48 @@ def compute_model_eu(run):
                                          lambda la, lo: _core(la, lo))
     return [{"s": s, "cells": [_scan(EU_LEVELS, s, clc, hh, hh[75], c) for c in range(9)], "cl_low": extra.get(("CLCL", s)), "cl_tot": extra.get(("CLCT", s))}
             for s in EU_STEPS]
+
+
+# ------------------------------------------------------------------ Schattenvergleich: DWD-Feld CEILING (NICHT in der Bewertung)
+CEILING_CAP_FT = 8100        # hoeher als die oberste ausgewertete Schicht (~8100 ft AGL): wie 'keine Wolke' (9999) behandeln
+
+
+def ceiling_ft_agl(ceiling_m_msl, ground_m):
+    """CEILING (m ueber Meer) -> ft ueber Grund wie in _scan (auf 100 ft gerundet); NONE_FT, wenn hoeher als CEILING_CAP_FT."""
+    ft = max(0, int(round((float(ceiling_m_msl) - float(ground_m)) * M2FT / 100.0)) * 100)
+    return NONE_FT if ft > CEILING_CAP_FT else ft
+
+
+def _stat(vals):
+    v = sorted(x for x in vals if x is not None)
+    return (v[0], v[len(v) // 2]) if v else (None, None)
+
+
+def ceiling_shadow(run, model, steps=STEPS):
+    """Vergleich 'CLC >= 50 %-Basis' (unser Verfahren, model[s]['cells']) gegen das DWD-2D-Feld CEILING an den 9 Kernpunkten.
+    Nur zur spaeteren Auswertung (ceiling_compare.json); fliesst NICHT in die Bewertung ein.
+    -> {'run', 'steps': [{'s', 'clc_min', 'clc_med', 'ceil_min', 'ceil_med'}]} oder None (kein Gitter-Cache / alles fehlgeschlagen)."""
+    e = _jload(GRID_FILE, {}).get("d2")
+    if not e or not e.get("cells") or "66" not in e.get("hhl", {}):
+        return None
+    cells = np.array(e["cells"][:9])
+    ground = e["hhl"]["66"][:9]
+    n = e["n"]
+
+    def one(s):
+        v = cells_at(f"CEILING/r/{run}/s/PT{s:03d}H00M.grib2", cells, BASE, n)
+        return None if v is None else [ceiling_ft_agl(x, ground[c]) for c, x in enumerate(v)]
+
+    with ThreadPoolExecutor(max_workers=THREADS) as ex:
+        got = list(ex.map(one, steps))
+    out = []
+    for s, ceil in zip(steps, got):
+        if ceil is None:
+            continue
+        cmin, cmed = _stat(model[s]["cells"][:9])
+        kmin, kmed = _stat(ceil)
+        out.append({"s": s, "clc_min": cmin, "clc_med": cmed, "ceil_min": kmin, "ceil_med": kmed})
+    return {"run": run, "steps": out} if out else None
 
 
 def is_complete(model):

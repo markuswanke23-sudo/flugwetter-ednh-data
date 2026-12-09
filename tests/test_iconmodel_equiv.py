@@ -173,3 +173,71 @@ def test_eu_wird_nach_langem_d2_lauf_uebersprungen(monkeypatch, tmp_path):
     assert calls == [] and c["run"] == "alter-eu-lauf" and status["eu_uebersprungen"] == "neuer-eu-lauf"
     c = dd.load_model_eu({}, time.time() - 5 * 60)                       # D2 war schnell
     assert calls == ["neuer-eu-lauf"] and c["run"] == "neuer-eu-lauf"
+
+
+# ------------------------------------------------------------------ Schattenvergleich CEILING (Block F)
+def test_ceiling_umrechnung_msl_in_ft_agl():
+    assert im.ceiling_ft_agl(619 + 457.2, 619) == 1500          # 457,2 m = 1500 ft
+    assert im.ceiling_ft_agl(600, 619) == 0                     # unter Grund -> 0
+    assert im.ceiling_ft_agl(19763, 619) == 9999                # ueber 8100 ft AGL: wie 'keine Wolke'
+
+
+def test_ceiling_schattenlog_aus_dem_gitter_cache(env):
+    tmp, sleeps, use = env
+    fake = use(FakeDWD())
+    model = im.compute_model(RUN)
+    fake.urls.clear()
+    e = im.ceiling_shadow(RUN, model, steps=[0, 1, 2])
+    assert e["run"] == RUN and [s["s"] for s in e["steps"]] == [0, 1, 2]
+    assert fake.count("CEILING") == 3
+    st = e["steps"][0]
+    assert set(st) == {"s", "clc_min", "clc_med", "ceil_min", "ceil_med"}
+    assert st["clc_min"] == min(x for x in model[0]["cells"][:9] if x is not None)
+    # ohne Gitter-Cache (nie gerechnet): kein Vergleich, kein Fehler
+    im.configure(CFG, str(tmp / "leer"))
+    os.makedirs(tmp / "leer", exist_ok=True)
+    assert im.ceiling_shadow(RUN, model, steps=[0]) is None
+
+
+def test_ceiling_vergleich_beeinflusst_die_bewertung_nicht():
+    import inspect
+    import assess
+    import rating
+    for mod in (assess, rating):
+        assert "ceiling_compare" not in inspect.getsource(mod) and "ceiling_shadow" not in inspect.getsource(mod)
+
+
+def test_shadow_ceiling_loggt_einmal_je_lauf_und_faengt_fehler(monkeypatch, tmp_path):
+    import dwd_icond2 as dd
+    from datetime import datetime, timezone
+    monkeypatch.setattr(dd, "OUT", str(tmp_path))
+    now = datetime(2026, 12, 9, 8, 0, tzinfo=timezone.utc)
+    calls = []
+    monkeypatch.setattr(dd.im, "ceiling_shadow", lambda run, model: calls.append(run) or {"run": run, "steps": [{"s": 0}]})
+    d2 = {"run": "R1", "model": [1], "komplett": True}
+    dd.shadow_ceiling(d2, now)
+    dd.shadow_ceiling(d2, now)                                   # zweiter Lauf desselben Modells: nicht erneut
+    log = json.load(open(tmp_path / "ceiling_compare.json"))
+    assert calls == ["R1"] and len(log) == 1 and log[0]["logged"].startswith("2026-12-09")
+    monkeypatch.setattr(dd.im, "ceiling_shadow", lambda run, model: (_ for _ in ()).throw(RuntimeError("boom")))
+    dd.shadow_ceiling({"run": "R2", "model": [1], "komplett": True}, now)    # wirft nicht
+    assert len(json.load(open(tmp_path / "ceiling_compare.json"))) == 1
+    dd.shadow_ceiling({"run": "R3", "model": [1], "komplett": False}, now)   # unvollstaendiges Modell: nicht vergleichen
+
+
+def test_auswertung_ceiling():
+    sys_path = os.path.join(os.path.dirname(__file__), "..", "tools")
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("auswerten_ceiling", os.path.join(sys_path, "auswerten_ceiling.py"))
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    entries = [{"run": "R", "steps": [
+        {"s": 1, "clc_med": 2000, "ceil_med": 1200, "clc_min": 2000, "ceil_min": 1200},     # CEILING schlechter als gruen (1500)
+        {"s": 2, "clc_med": 1200, "ceil_med": 1800, "clc_min": 1200, "ceil_min": 1800},     # CEILING besser
+        {"s": 3, "clc_med": 9999, "ceil_med": 9999, "clc_min": 9999, "ceil_min": 9999},
+        {"s": 8, "clc_med": 3000, "ceil_med": 3000, "clc_min": 3000, "ceil_min": 3000}]}]
+    r = m.summarize(entries, CFG)
+    k = r[(0, 6)]
+    assert k["n"] == 3 and k["n_beide_wolke"] == 2 and k["ceiling_schlechter_gruen"] == 1 and k["ceiling_besser_gruen"] == 1
+    assert k["keine_wolke_gleich"] == 1.0 and abs(k["gleiche_klasse"] - 1 / 3) < 1e-9
+    assert r[(6, 12)]["gleiche_klasse"] == 1.0
