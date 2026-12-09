@@ -1,15 +1,37 @@
-# Optional: Home-Assistant-Benachrichtigung, wenn die ICON-D2-Daten aelter als 180 min sind.
+# Home-Assistant-Ueberwachung der Flugwetter-Daten (ausserhalb der Karte): Alter von icond2.json und Quellenstatus der Pipeline.
+#
 # Einbinden (Neustart noetig, Pakete sind nicht neu ladbar), in configuration.yaml unter homeassistant: packages:
 #   flugwetter_alter: !include flugwetter_alter.yaml
-# Datei nach /config/flugwetter_alter.yaml kopieren. Empfaenger anpassen (notify.mobile_app_...).
+# Datei nach /config/flugwetter_alter.yaml kopieren. Empfaenger anpassen: `notifiers` (notify.mobile_app_... ohne "notify.").
+#
+# Meldungen (integration "alert": mit Wiederholung und Entwarnung):
+#   Info      Daten >= ha_info_min (95 min) und < kritisch  -> einmalige Info
+#   Kritisch  Daten >= alter_veraltet_min (180 min) ODER Datei nicht lesbar/unavailable/unknown (Alter = 999) -> alle 3 h, mit Entwarnung
+#   Quellen   bewertung.heartbeat.status == "kritisch" (z. B. Modell oder METAR ausgefallen)   -> alle 3 h, mit Entwarnung
+# Die Schwellen (95/180) kommen aus flugwetter_config.json -> icond2.json (bewertung.schwellen.betrieb); fehlen sie (alte Datei), gelten 95/180.
+
 rest:
-  - resource: https://raw.githubusercontent.com/markuswanke23-sudo/flugwetter-ednh-data/main/icond2.json
-    scan_interval: 600
+  - resource_template: "https://raw.githubusercontent.com/markuswanke23-sudo/flugwetter-ednh-data/main/icond2.json?t={{ now().timestamp() | int }}"
+    scan_interval: 300
+    timeout: 30
     sensor:
       - name: Flugwetter ICON-D2 Stand
         unique_id: flugwetter_icond2_stand
-        value_template: "{{ value_json.generated_at }}"
-        device_class: timestamp
+        value_template: "{{ value_json.get('generated_at', 'unknown') }}"
+      - name: Flugwetter Quellenstatus
+        unique_id: flugwetter_quellenstatus
+        value_template: "{{ value_json.get('bewertung', {}).get('heartbeat', {}).get('status', 'unknown') }}"
+        json_attributes_path: "$.bewertung.heartbeat"
+        json_attributes:
+          - ausgefallen
+      - name: Flugwetter Schwelle Info
+        unique_id: flugwetter_schwelle_info
+        unit_of_measurement: min
+        value_template: "{{ value_json.get('bewertung', {}).get('schwellen', {}).get('betrieb', {}).get('ha_info_min', 95) }}"
+      - name: Flugwetter Schwelle Kritisch
+        unique_id: flugwetter_schwelle_kritisch
+        unit_of_measurement: min
+        value_template: "{{ value_json.get('bewertung', {}).get('schwellen', {}).get('betrieb', {}).get('alter_veraltet_min', 180) }}"
 
 template:
   - sensor:
@@ -17,25 +39,73 @@ template:
         unique_id: flugwetter_icond2_alter
         unit_of_measurement: min
         state_class: measurement
-        availability: "{{ states('sensor.flugwetter_icond2_stand') not in ['unknown', 'unavailable', ''] }}"
-        state: "{{ ((as_timestamp(now()) - as_timestamp(states('sensor.flugwetter_icond2_stand'))) / 60) | round(0) }}"
+        # Immer eine Zahl: nicht lesbar/unavailable/unknown zaehlt als 999 min (= kritisch), nie als 0.
+        state: >-
+          {% set s = states('sensor.flugwetter_icond2_stand') %}
+          {% if s in ['unknown', 'unavailable', 'none', ''] %}999
+          {% else %}{{ ((as_timestamp(now()) - as_timestamp(s, 0)) / 60) | round(0) | int }}
+          {% endif %}
+  - binary_sensor:
+      - name: Flugwetter Daten Info
+        unique_id: flugwetter_daten_info
+        state: >-
+          {% set a = states('sensor.flugwetter_icond2_alter') | float(999) %}
+          {% set i = states('sensor.flugwetter_schwelle_info') | float(95) %}
+          {% set k = states('sensor.flugwetter_schwelle_kritisch') | float(180) %}
+          {{ i <= a < k }}
+      - name: Flugwetter Daten Kritisch
+        unique_id: flugwetter_daten_kritisch
+        state: >-
+          {% set a = states('sensor.flugwetter_icond2_alter') | float(999) %}
+          {% set k = states('sensor.flugwetter_schwelle_kritisch') | float(180) %}
+          {{ a >= k or states('sensor.flugwetter_icond2_stand') in ['unknown', 'unavailable', 'none', ''] }}
+      - name: Flugwetter Quellen Ausfall
+        unique_id: flugwetter_quellen_ausfall
+        state: "{{ states('sensor.flugwetter_quellenstatus') == 'kritisch' }}"
+        attributes:
+          ausgefallen: "{{ state_attr('sensor.flugwetter_quellenstatus', 'ausgefallen') | default([], true) | join(', ') }}"
 
-automation:
-  - id: flugwetter_daten_veraltet
-    alias: Flugwetter - ICON-D2-Daten veraltet (> 180 min)
-    mode: single
-    trigger:
-      - platform: time_pattern
-        minutes: "/10"
-    condition:
-      - condition: template
-        value_template: "{{ states('sensor.flugwetter_icond2_alter') | float(0) > 180 }}"
-    action:
-      - action: notify.mobile_app_galaxy_s25_ultra
-        data:
-          title: Flugwetter - Daten veraltet
-          message: >-
-            ICON-D2-Daten sind {{ states('sensor.flugwetter_icond2_alter') | int(0) }} min alt (Grenze 180 min).
-            Nicht fuer die Flugplanung verwenden. Pruefen: GitHub Actions im Repo flugwetter-ednh-data.
-      # hoechstens alle 3 Stunden erneut melden
-      - delay: "03:00:00"
+alert:
+  flugwetter_daten_info:
+    name: Flugwetter Daten verzoegert
+    entity_id: binary_sensor.flugwetter_daten_info
+    state: "on"
+    repeat: 720                      # einmalig melden (spaeter nur nach 12 h erneut, falls noch aktiv)
+    can_acknowledge: true
+    skip_first: false
+    title: "Flugwetter - Daten verzoegert"
+    message: >-
+      ICON-D2-Daten sind {{ states('sensor.flugwetter_icond2_alter') | int(0) }} min alt
+      (Info ab {{ states('sensor.flugwetter_schwelle_info') | int(95) }} min). Aktualisierung pruefen (GitHub Actions / Cloudflare-Worker).
+    notifiers:
+      - mobile_app_galaxy_s25_ultra
+  flugwetter_daten_kritisch:
+    name: Flugwetter Daten veraltet
+    entity_id: binary_sensor.flugwetter_daten_kritisch
+    state: "on"
+    repeat: 180
+    can_acknowledge: true
+    skip_first: false
+    title: "Flugwetter - Daten veraltet"
+    message: >-
+      {% if states('sensor.flugwetter_icond2_stand') in ['unknown', 'unavailable', 'none', ''] %}
+      icond2.json nicht lesbar (GitHub nicht erreichbar oder Datei defekt).
+      {% else %}ICON-D2-Daten sind {{ states('sensor.flugwetter_icond2_alter') | int(0) }} min alt (Grenze {{ states('sensor.flugwetter_schwelle_kritisch') | int(180) }} min).{% endif %}
+      Nicht fuer die Flugplanung verwenden; Live-METAR/TAF selbst pruefen.
+    done_message: "Flugwetter: Daten wieder aktuell ({{ states('sensor.flugwetter_icond2_alter') | int(0) }} min alt)."
+    notifiers:
+      - mobile_app_galaxy_s25_ultra
+  flugwetter_quellen_ausfall:
+    name: Flugwetter Quelle ausgefallen
+    entity_id: binary_sensor.flugwetter_quellen_ausfall
+    state: "on"
+    repeat: 180
+    can_acknowledge: true
+    skip_first: false
+    title: "Flugwetter - Quelle ausgefallen"
+    message: >-
+      Pipeline meldet Quellenstatus "kritisch": {{ state_attr('binary_sensor.flugwetter_quellen_ausfall', 'ausgefallen') or 'unbekannt' }}.
+      Bewertung ggf. eingeschraenkt; GitHub-Actions-Log pruefen.
+    done_message: "Flugwetter: Quellen wieder in Ordnung."
+    notifiers:
+      - mobile_app_galaxy_s25_ultra

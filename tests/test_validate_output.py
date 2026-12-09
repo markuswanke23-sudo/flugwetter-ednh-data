@@ -79,3 +79,11 @@ def test_workflow_stagt_nur_daten_und_hat_keine_tests_im_datenlauf():
     assert "validate_output.py" in y and ".stage_list" in y
     assert "pytest" not in y                                            # Tests laufen in tests.yml (push/PR), nicht alle 30 min
     assert "actions/cache/restore@v4" in y and "actions/cache/save@v4" in y
+
+
+def test_workflow_healthcheck_ping_am_ende():
+    y = _workflow()
+    assert "secrets.HC_PING_URL" in y
+    assert 'curl -fsS -m 10 --retry 3 "$HC_PING_URL"' in y and 'curl -fsS -m 10 --retry 3 "$HC_PING_URL/fail"' in y
+    assert y.index("Healthcheck Erfolg") > y.index("Fehlschlag melden")      # Ping erst nach allen Pruefschritten
+    assert "if: success()" in y and "if: failure()" in y

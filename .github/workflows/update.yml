@@ -80,3 +80,19 @@ jobs:
         run: |
           echo "::error::Berechnung oder Ausgabepruefung fehlgeschlagen (siehe Schritte 'Daten berechnen' / 'Ausgabe pruefen')"
           exit 1
+      # Externe Ueberwachung (healthchecks.io o. ae.): Secret HC_PING_URL im Repo anlegen (Settings -> Secrets and variables -> Actions).
+      # Ohne Secret passiert nichts. Bleibt der Erfolgs-Ping aus (Lauf faellt aus, Cron und Worker tot), schlaegt der Dienst nach seiner Frist Alarm.
+      - name: Healthcheck Erfolg
+        if: success()
+        env:
+          HC_PING_URL: ${{ secrets.HC_PING_URL }}
+        run: |
+          [ -n "$HC_PING_URL" ] || { echo "HC_PING_URL nicht gesetzt - kein Ping"; exit 0; }
+          curl -fsS -m 10 --retry 3 "$HC_PING_URL" || echo "::warning::Healthcheck-Ping fehlgeschlagen"
+      - name: Healthcheck Fehler
+        if: failure()
+        env:
+          HC_PING_URL: ${{ secrets.HC_PING_URL }}
+        run: |
+          [ -n "$HC_PING_URL" ] || { echo "HC_PING_URL nicht gesetzt - kein Ping"; exit 0; }
+          curl -fsS -m 10 --retry 3 "$HC_PING_URL/fail" || echo "::warning::Healthcheck-Fail-Ping fehlgeschlagen"
