@@ -233,5 +233,5 @@ def test_ring_macht_gruene_stunde_unklar():
     mit = assess.build(ctx2)
     for a, b in zip(ohne["stunden"][:5], mit["stunden"][:5]):
         if b["nacht"] == "tag":
-            assert b["level"] >= a["level"] and b["uebungsraum"] == "nicht frei"
+            assert b["level"] >= a["level"]
             assert b["level"] >= 1 and b["sicherheit"] == "unklar" or b["level"] == 2

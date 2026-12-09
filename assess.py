@@ -230,7 +230,7 @@ def comparison(ctx, jetzt):
         sat_o = {"alter_min": sat.get("alter_min"), "veraltet": True}
     wc = ctx.get("webcam") or {}
     wc_o = {k: wc.get(k) for k in ("tag", "alter_min", "hinweis", "verhaeltnis", "sicht_klasse", "absolut", "blauer_himmel", "ref_n", "ref_ok", "sicht_min_km", "nur_untergrenze", "ziel_km") if k in wc} or None
-    return {"zeile": zeile, "umgebung": umg, "umgebung_schlechtester": worst, "uebungsraum": ({"wort": jetzt.get("uebungsraum"), "text": jetzt.get("ring_text")} if jetzt.get("uebungsraum") else None), "dwd": dwd, "satellit": sat_o, "webcam": wc_o,
+    return {"zeile": zeile, "umgebung": umg, "umgebung_schlechtester": worst, "dwd": dwd, "satellit": sat_o, "webcam": wc_o,
             "ednh": {"stufe": jetzt["level"], "wort": ed, "sicherheit": jetzt["sicherheit"], "begruendung": jetzt["begruendung"]}}
 
 
@@ -397,7 +397,6 @@ def build(ctx):
         if out["level"] == 0 and lead <= 1 and can_raise:
             out["sicherheit"] = "wahrscheinlich" if out["sicherheit"] == "belegt" else out["sicherheit"]
         if rc:
-            out["uebungsraum"] = rc["uebungsraum"]
             out["_ring_text"] = rc["text"]
         out["deckel_basis_ft"] = None if cb is None else int(round(cb))
         out["deckel_sicht_km"] = None if cv is None else round(cv, 1)
