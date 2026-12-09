@@ -23,6 +23,7 @@ import iconmodel as im
 import learn
 import metarlib as ml
 import net
+import notam
 import omdata
 import rating as rt
 import satellite
@@ -265,9 +266,19 @@ def main():
     except Exception as e:  # noqa: BLE001
         log("Log fehlgeschlagen:", e)
 
+    ntm = None
+    try:
+        ntm = notam.fetch(CFG, now)
+        if not ntm.get("ok") and ntm.get("konfiguriert"):
+            log("NOTAM-Abruf fehlgeschlagen:", ntm.get("hinweis"))
+    except Exception as e:  # noqa: BLE001
+        log("NOTAM fehlgeschlagen:", e)
+        ntm = {"ok": False, "konfiguriert": True, "hinweis": str(e), "items": []}
+
     hb = heartbeat(now, prev, t0, t0e, obs, metars, om, vis_d, d2, eu, status, dwd, sat, wcam)
     doc = {
         "quelle": "DWD ICON-D2 (opendata.dwd.de)", "generated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),  # UTC, Zeitpunkt des Schreibens: Karte (Stand/Alter) und Worker lesen es
+        "notams": ntm,
         "lauf": iso(t0), "stand": iso(now), "eu_lauf": None if t0e is None else iso(t0e),
         "gitterpunkt": {"lat": CFG["platz"]["lat"], "lon": CFG["platz"]["lon"], "hoehe_m": CFG["platz"]["elev_m"], "zellen": 9},
         "basis_hinweis": "Basis = unterste Modellschicht mit Bedeckung >= 50 % (ft ueber Grund), 3x3-Punkte, Verteilung statt Einzelwert; 9999 = keine bis 8000 ft",

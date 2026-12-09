@@ -37,6 +37,9 @@ jobs:
           restore-keys: fwcache-
       - name: Daten berechnen
         id: calc
+        env:
+          AUTOROUTER_USER: ${{ secrets.AUTOROUTER_USER }}
+          AUTOROUTER_PASS: ${{ secrets.AUTOROUTER_PASS }}
         # Exit-Code: 0 ok, 2 kritische Quelle mehrfach ausgefallen (Datei trotzdem geschrieben), 1 nichts geschrieben.
         # continue-on-error: Ergebnis wird auch bei Code 2 committed, der Lauf danach aber als fehlgeschlagen gemeldet.
         run: python dwd_icond2.py .
