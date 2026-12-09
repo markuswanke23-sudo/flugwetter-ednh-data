@@ -1,0 +1,51 @@
+{
+ "_hinweis": "Vom Fluglehrer/Piloten zu bestaetigen: Welche Ziele sind im Fernbereich der Webcam zu sehen und wie weit sind sie (km)? Solange 'bestaetigt' false ist, wird aus der Webcam keine absolute Sicht abgeleitet und sie zaehlt nie als Beleg fuer Gruen. Koordinaten sind Pixel im 1920x1080-Bild: [x0, y0, x1, y1].",
+ "bild": [
+  1920,
+  1080
+ ],
+ "fern": [
+  {
+   "name": "Waldrand links (nah)",
+   "roi": [
+    860,
+    400,
+    1060,
+    540
+   ],
+   "entfernung_km": 0.635,
+   "bestaetigt": true,
+   "quelle": "Angabe Betreiber 2026-12-08: ca. 635 m bis zum linken Rand des Waldes; ROI aus Nachtbild geschaetzt, bitte am Tagbild pruefen"
+  },
+  {
+   "name": "Horizontband rechts (Kandidat: Ortschaft/Huegelkette)",
+   "roi": [
+    1500,
+    400,
+    1920,
+    540
+   ],
+   "entfernung_km": null,
+   "bestaetigt": false
+  }
+ ],
+ "himmel": {
+  "roi": [
+   900,
+   40,
+   1920,
+   380
+  ]
+ },
+ "maskiert": [
+  {
+   "name": "Hallenwand/Terrasse (nah)",
+   "roi": [
+    0,
+    0,
+    900,
+    1080
+   ]
+  }
+ ]
+}
