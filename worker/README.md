@@ -6,11 +6,16 @@ um :00/:20/:50; neue Repos; Abschaltung nach 60 Tagen ohne Aktivitaet). Der Work
 
 Ablauf:
 1. Cloudflare-Cron `22,52 * * * *` (UTC) ruft `scheduled()` auf.
-2. Der Worker liest `generated_at` aus `icond2.json`. Ist es juenger als `MIN_AGE_MIN` (10 min), passiert nichts
-   (GitHub-Cron hat geliefert). Sonst `POST /repos/<repo>/actions/workflows/update.yml/dispatches` mit `{"ref":"main"}`.
-   Grund fuer 10 statt 20 min: Nach einem langen Lauf (neuer Modelllauf, bis 15 min) waere `generated_at` beim naechsten
-   Worker-Slot noch juenger als 20 min, der Slot wuerde uebersprungen und die Luecke wuerde ~60 min.
+2. Der Worker liest `generated_at` aus `icond2.json`. Ist es juenger als `MIN_AGE_MIN` (5 min), passiert nichts.
+   Sonst fragt er `GET /repos/<repo>/actions/workflows/update.yml/runs?per_page=3` ab: laeuft oder wartet schon ein Lauf
+   (`queued`/`in_progress`/..., hoechstens 60 min alt), startet er **keinen** weiteren. Erst dann
+   `POST /repos/<repo>/actions/workflows/update.yml/dispatches` mit `{"ref":"main"}`.
+   Grund fuer 5 min und Slots :22/:52: Ein Modelllauf dauert bis ~21 min und ist beim naechsten Slot (30 min spaeter) fertig; die
+   Daten sind dann aber u. U. erst ~9 min alt. Mit 10 min wuerde dieser Slot uebersprungen und die Luecke ~60 min.
 3. Doppelte Starts sind unkritisch: der Workflow hat `concurrency: update` (laeuft nacheinander, nichts ueberschreibt sich).
+4. Fehler (`dispatch` mit 401/403/422/5xx, Lauf-Liste nicht lesbar) werden im Worker-Log mit `DISPATCH_FEHLER` bzw. `FEHLER_RUNS`
+   markiert (`npx wrangler tail`) und, wenn das Secret `ERROR_WEBHOOK_URL` gesetzt ist, als JSON `{"text": ..., "content": ...}`
+   dorthin gepostet (Slack/Discord/ntfy-kompatibel). 401 = Token abgelaufen/ungueltig.
 
 ## Token (fine-grained PAT, nur dieses Repo)
 GitHub -> Settings -> Developer settings -> Personal access tokens -> Fine-grained tokens -> Generate new token
@@ -24,6 +29,7 @@ Kurzform: `worker\setup.ps1` ausfuehren (Login, Token verdeckt abfragen, Secret 
 cd worker
 npx wrangler login
 npx wrangler secret put GITHUB_TOKEN      # Token einfuegen, landet nur bei Cloudflare
+npx wrangler secret put ERROR_WEBHOOK_URL # optional: Fehler-Webhook
 npx wrangler deploy
 ```
 Test: Cloudflare-Dashboard -> Workers -> flugwetter-ednh-trigger -> Settings -> Triggers -> Cron, oder lokal
