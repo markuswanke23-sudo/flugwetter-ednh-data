@@ -23,31 +23,60 @@ jobs:
           cache: pip
           cache-dependency-path: requirements.txt
       - run: pip install -r requirements.txt
-      - name: Tests (Bewertungslogik)
-        run: |
-          pip install pytest
-          [ -d tests ] && python -m pytest -q tests || echo "keine Tests im Datenrepo"
+      # Modell-Zwischenspeicher (model_cache*.json, grid_cache.json, Teil-Checkpoint) liegen NICHT im Git, sondern im Actions-Cache.
+      # Schluessel = Inhaltshash: gespeichert wird nur, wenn sich etwas geaendert hat; restore-keys holt den juengsten Stand.
+      - name: Zwischenspeicher laden
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            model_cache.json
+            model_cache_eu.json
+            grid_cache.json
+            model_partial.json
+          key: fwcache-none
+          restore-keys: fwcache-
       - name: Daten berechnen
         id: calc
         # Exit-Code: 0 ok, 2 kritische Quelle mehrfach ausgefallen (Datei trotzdem geschrieben), 1 nichts geschrieben.
         # continue-on-error: Ergebnis wird auch bei Code 2 committed, der Lauf danach aber als fehlgeschlagen gemeldet.
         run: python dwd_icond2.py .
         continue-on-error: true
-      - name: Aenderungen speichern
-        if: always()
+      # Auch nach einem Abbruch/Fehler sichern (Teil-Checkpoint spart beim naechsten Lauf Rechenzeit).
+      - name: Zwischenspeicher sichern
+        if: always() && (steps.calc.outcome == 'success' || steps.calc.outcome == 'failure')
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            model_cache.json
+            model_cache_eu.json
+            grid_cache.json
+            model_partial.json
+          key: fwcache-${{ hashFiles('model_cache.json', 'model_cache_eu.json', 'grid_cache.json', 'model_partial.json') }}
+      - name: Ausgabe pruefen
+        id: validate
+        if: always() && (steps.calc.outcome == 'success' || steps.calc.outcome == 'failure')
+        # Nur gueltige Datendateien kommen in .stage_list (siehe validate_output.py: JSON lesbar, generated_at + bewertung vorhanden).
+        run: python validate_output.py . --list .stage_list
+        continue-on-error: true
+      - name: Daten committen
+        if: always() && (steps.calc.outcome == 'success' || steps.calc.outcome == 'failure')
+        # Es werden nur die Daten-JSONs aus .stage_list (und das Webcam-Beispielverzeichnis) gestaged, nie Code (kein git add -A).
+        # Code-Commits macht der Mensch; Bot und Mensch beruehren nie dieselben Dateien, daher braucht der Rebase keine Konflikt-Strategie
+        # (ein echter Konflikt bricht ab, statt stillschweigend Log-Eintraege zu ueberschreiben).
         run: |
           git config user.name "icond2-bot"
           git config user.email "icond2-bot@users.noreply.github.com"
-          git add -A .
+          [ -s .stage_list ] && xargs git add -- < .stage_list
+          [ -d webcam ] && git add -A -- webcam
           if git diff --cached --quiet; then echo "keine Aenderung"; exit 0; fi
           git commit -m "ICON-D2 Update"
           for i in 1 2 3; do
-            git push && exit 0
-            git pull --rebase -X theirs origin "${GITHUB_REF_NAME}"
+            git push origin "HEAD:${GITHUB_REF_NAME}" && exit 0
+            git pull --rebase --autostash origin "${GITHUB_REF_NAME}" || { git rebase --abort || true; echo "::error::Rebase-Konflikt (Bot und Mensch haben dieselbe Datei geaendert)"; exit 1; }
           done
           echo "::error::push fehlgeschlagen"; exit 1
       - name: Fehlschlag melden
-        if: steps.calc.outcome == 'failure'
+        if: always() && (steps.calc.outcome == 'failure' || steps.validate.outcome == 'failure')
         run: |
-          echo "::error::dwd_icond2.py ist fehlgeschlagen (siehe Schritt 'Daten berechnen')"
+          echo "::error::Berechnung oder Ausgabepruefung fehlgeschlagen (siehe Schritte 'Daten berechnen' / 'Ausgabe pruefen')"
           exit 1

@@ -3,3 +3,8 @@ __pycache__/
 .pytest_cache/
 .wrangler/
 worker/.wrangler/
+model_cache.json
+model_cache_eu.json
+grid_cache.json
+model_partial.json
+.stage_list
