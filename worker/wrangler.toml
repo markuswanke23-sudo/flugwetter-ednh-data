@@ -12,6 +12,6 @@ REPO = "markuswanke23-sudo/flugwetter-ednh-data"
 WORKFLOW = "update.yml"
 REF = "main"
 # Nur starten, wenn die Daten aelter sind als so viele Minuten (0 = immer starten)
-MIN_AGE_MIN = "20"
+MIN_AGE_MIN = "10"
 
 # Secret (nie ins Repo):  npx wrangler secret put GITHUB_TOKEN

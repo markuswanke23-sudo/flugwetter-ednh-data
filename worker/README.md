@@ -6,8 +6,10 @@ um :00/:20/:50; neue Repos; Abschaltung nach 60 Tagen ohne Aktivitaet). Der Work
 
 Ablauf:
 1. Cloudflare-Cron `22,52 * * * *` (UTC) ruft `scheduled()` auf.
-2. Der Worker liest `generated_at` aus `icond2.json`. Ist es juenger als `MIN_AGE_MIN` (20 min), passiert nichts
+2. Der Worker liest `generated_at` aus `icond2.json`. Ist es juenger als `MIN_AGE_MIN` (10 min), passiert nichts
    (GitHub-Cron hat geliefert). Sonst `POST /repos/<repo>/actions/workflows/update.yml/dispatches` mit `{"ref":"main"}`.
+   Grund fuer 10 statt 20 min: Nach einem langen Lauf (neuer Modelllauf, bis 15 min) waere `generated_at` beim naechsten
+   Worker-Slot noch juenger als 20 min, der Slot wuerde uebersprungen und die Luecke wuerde ~60 min.
 3. Doppelte Starts sind unkritisch: der Workflow hat `concurrency: update` (laeuft nacheinander, nichts ueberschreibt sich).
 
 ## Token (fine-grained PAT, nur dieses Repo)
