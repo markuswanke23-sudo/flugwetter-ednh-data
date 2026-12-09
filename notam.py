@@ -97,6 +97,34 @@ def _classify(code23, code45, text):
     return "VFR-Hinweis", 3
 
 
+def _short_summary(kat, text):
+    """Erzeugt einen knappen deutschen Stichpunkt fuer die zugeklappte NOTAM-Zeile."""
+    up = (text or "").upper()
+    rules = (
+        (("AD CLSD", "AERODROME CLSD", "AD CLOSED"), "Platz geschlossen"),
+        (("RWY", "CLSD"), "Piste gesperrt"),
+        (("TWY", "CLSD"), "Rollweg gesperrt"),
+        (("ED-R", "RESTRICTED AREA", "TEMPO RESTRICTED"), "Beschränkungsgebiet (ED-R)"),
+        (("PROHIBITED",), "Flugbeschränkung"),
+        (("PJE", "PARACHUT"), "Fallschirmspringen"),
+        (("UAS", "DRONE", "UNMANNED"), "Drohnen / UAS"),
+        (("AEROBAT",), "Kunstflug"),
+        (("GLIDER", "GLIDING"), "Segelflug-Aktivität"),
+        (("MODEL",), "Modellflug"),
+        (("CRANE", "OBST"), "Hindernis / Kran"),
+        (("FUEL", "AVGAS", "MOGAS"), "Kraftstoff / Tanken"),
+        (("FREQ", "TWR", "INFO", "RADIO"), "Funk / Frequenz"),
+        (("LGT", "LIGHT"), "Befeuerung"),
+        (("WIP", "WORK IN PROGRESS", "GRASS", "MOWING"), "Bau- / Platzarbeiten"),
+        (("BIRD",), "Vogelschlag-Warnung"),
+    )
+    for keys, label in rules:
+        if all(k in up for k in keys) if len(keys) == 2 and keys[0] in ("RWY", "TWY") else any(k in up for k in keys):
+            return label
+    s = (text or "").split(".")[0].strip()
+    return (s[:47].rstrip() + "…") if len(s) > 50 else (s or kat)
+
+
 def _iso_ts(epoch):
     if epoch is None:
         return None
@@ -156,8 +184,8 @@ def filter_vfr_notams(rows, now_ts):
         txt = " ".join(str(r.get("iteme") or r.get("text") or "").split())
         if not txt:
             continue
-        if len(txt) > 280:
-            txt = txt[:277].rstrip() + "…"
+        if len(txt) > 1200:
+            txt = txt[:1197].rstrip() + "…"
 
         start_ts = r.get("startvalidity")
         end_ts = r.get("endvalidity")
@@ -181,6 +209,7 @@ def filter_vfr_notams(rows, now_ts):
             "loc": loc,
             "q": (q23 + q45) or None,
             "kat": kat,
+            "kurz": _short_summary(kat, txt),
             "prio": prio,
             "aktiv": aktiv,
             "von": _iso_ts(start_ts),
