@@ -139,10 +139,13 @@
   },
 
   "betrieb": {
-    "max_alter_stand_min": 90,
+    "_hinweis": "Altersstaffelung der Daten (generated_at) fuer Karte (Webapp + HA), HA-Ueberwachung und Heartbeat. bis hinweis: normal; hinweis-warn: Sicherheit max 'wahrscheinlich' + Altershinweis; warn-veraltet: 'Jetzt' max Gelb, Zukunftsfenster bleiben; ueber veraltet: Rot 'Daten veraltet, nicht verwenden', keine gruenen Fenster. ha_info_min: erste HA-Meldung (Info); kritisch in HA = alter_veraltet_min.",
+    "alter_hinweis_min": 60,
+    "alter_warn_min": 90,
+    "alter_veraltet_min": 180,
+    "ha_info_min": 95,
     "max_alter_modell_h": 7,
-    "kritische_quellen": ["modell", "metar"],
-    "heartbeat_warn_min": 90
+    "kritische_quellen": ["modell", "metar"]
   },
 
   "dichtehoehe": { "gelb_ueber_platz_ft": 1500, "rot_ueber_platz_ft": 3000 }

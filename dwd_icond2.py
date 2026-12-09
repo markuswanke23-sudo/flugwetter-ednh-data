@@ -241,7 +241,8 @@ def main():
         "modellfehler_24h": (verif or {}).get("24h"), "sicht_stunden": sicht_legacy, "sicht_info": {**vis_info, "obs_vis_km": bew["deckel"]["sicht_km"], "guard_aktiv": bool(bew["deckel"]["sicht_km"] is not None and bew["deckel"]["sicht_km"] < 5.0)},
         "stunden": hours_legacy,
         "bewertung": {"version": 2, "erzeugt": iso(now), "vom_fluglehrer_zu_bestaetigen": not CFG["platzrunde"]["vom_fluglehrer_bestaetigt"],
-                      "schwellen": {"platzrunde": CFG["platzrunde"], "stufen": CFG["stufen"], "platz": CFG["platz"], "dichtehoehe": CFG["dichtehoehe"]},
+                      "schwellen": {"platzrunde": CFG["platzrunde"], "stufen": CFG["stufen"], "platz": CFG["platz"], "dichtehoehe": CFG["dichtehoehe"],
+                                    "betrieb": {k: CFG["betrieb"][k] for k in ("alter_hinweis_min", "alter_warn_min", "alter_veraltet_min", "ha_info_min")}},
                       "verifikation": {k: (verif or {}).get(k) for k in ("kennzahlen", "modellvergleich")}, "heartbeat": hb, **bew},
     }
     jsave("icond2.json", doc)
@@ -307,7 +308,7 @@ def heartbeat(now, prev, t0, t0e, obs, metars, om, vis_d, d2, eu, status, dwd=No
     bad = [k for k, v in kritisch.items() if not v]
     st = "ok" if not bad and all(q["ok"] for q in quellen if not q.get("optional")) else "kritisch" if any(folge[k] >= 2 for k in bad) else "degradiert"
     return {"status": st, "quellen": quellen, "ausgefallen": bad, "fehler_in_folge": folge, "fehlermeldungen": dict(net.FAILS), "hinweise": status,
-            "warn_nach_min": CFG["betrieb"]["heartbeat_warn_min"]}
+            "warn_nach_min": CFG["betrieb"]["alter_warn_min"]}
 
 
 def exit_code(hb):
