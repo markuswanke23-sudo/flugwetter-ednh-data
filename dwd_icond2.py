@@ -278,13 +278,22 @@ def main():
         log("Log fehlgeschlagen:", e)
 
     ntm = None
-    try:
-        ntm = notam.fetch(CFG, now)
-        if not ntm.get("ok") and ntm.get("konfiguriert"):
-            log("NOTAM-Abruf fehlgeschlagen:", ntm.get("hinweis"))
-    except Exception as e:  # noqa: BLE001
-        log("NOTAM fehlgeschlagen:", e)
-        ntm = {"ok": False, "konfiguriert": True, "hinweis": str(e), "items": []}
+    prev_ntm = (prev or {}).get("notams") if isinstance(prev, dict) else None
+    if isinstance(prev_ntm, dict) and prev_ntm.get("ok") and prev_ntm.get("stand"):
+        try:
+            age_min = (now - datetime.fromisoformat(prev_ntm["stand"].replace("Z", "+00:00"))).total_seconds() / 60.0
+            if 0 <= age_min < 55:
+                ntm = prev_ntm
+        except Exception:  # noqa: BLE001
+            pass
+    if ntm is None:
+        try:
+            ntm = notam.fetch(CFG, now)
+            if not ntm.get("ok") and ntm.get("konfiguriert"):
+                log("NOTAM-Abruf fehlgeschlagen:", ntm.get("hinweis"))
+        except Exception as e:  # noqa: BLE001
+            log("NOTAM fehlgeschlagen:", e)
+            ntm = {"ok": False, "konfiguriert": True, "hinweis": str(e), "items": []}
 
     hb = heartbeat(now, prev, t0, t0e, obs, metars, om, vis_d, d2, eu, status, dwd, sat, wcam)
     doc = {
