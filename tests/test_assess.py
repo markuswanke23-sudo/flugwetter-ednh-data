@@ -235,3 +235,27 @@ def test_ring_macht_gruene_stunde_unklar():
         if b["nacht"] == "tag":
             assert b["level"] >= a["level"]
             assert b["level"] >= 1 and b["sicherheit"] == "unklar" or b["level"] == 2
+
+
+def test_modus_ifr_erlaubt_tiefere_basis():
+    """Bei Basis ~1100 ft und Sicht 3.5 km ist VFR eingeschraenkt/rot, IFR (ab 800 ft / 2.5 km) aber fliegbar (gruen)."""
+    now = datetime(2026, 12, 8, 10, 0, tzinfo=timezone.utc)
+    obs_mid = [m(ic, "0950", 2.5, [("BKN", 1500)], "", 4, 2) for ic in ("EDJA", "ETSL", "EDMA", "ETHL")]
+    ctx = make_ctx(now, obs_mid, base_ft=1100, vis_p=lambda i: (0, 0, 0, 1.0, 0, 0), n=4)
+    vfr = assess.build(ctx)
+    ifr = assess.build_mode(ctx, "ifr")
+    assert vfr["jetzt"]["level"] >= 1
+    assert ifr["jetzt"]["level"] == 0
+
+
+def test_modus_nvfr_bewertet_abend_bis_23_uhr_und_edja():
+    """NVFR (EDJA): Stunden nach ECET bis 23 Uhr Ortszeit sind aktiv ('nvfr'), ab 23 Uhr Nachtflugverbot."""
+    now = datetime(2026, 12, 9, 15, 0, tzinfo=timezone.utc)  # 16:00 Berlin (vor ECET ~17:01 Berlin)
+    good = [m(ic, "1450", 6.2, [("FEW", 4000)], "", 2, -1, day=9) for ic in ("EDJA", "ETSL", "EDMA", "ETHL")]
+    ctx = make_ctx(now, good, base_ft=5000, n=10)
+    nvfr = assess.build_mode(ctx, "nvfr")
+    by_hr = {int(h["t"][11:13]): h for h in nvfr["stunden"]}  # UTC; +1 = Berlin im Dez
+    assert by_hr[15]["nacht"] == "tag_ausserhalb" and by_hr[15]["level"] == 3
+    assert by_hr[18]["nacht"] == "nvfr" and by_hr[18]["level"] == 0   # 19:00 Berlin: fliegbar
+    assert by_hr[22]["nacht"] == "nachtflugverbot" and by_hr[22]["level"] == 3  # 23:00 Berlin: Nachtflugverbot
+    assert nvfr["tage"][0]["gruen"] is not None

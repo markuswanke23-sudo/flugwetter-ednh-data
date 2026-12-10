@@ -248,9 +248,10 @@ def rate_hour(cfg, h):
         comp("wind", pwg, pwn, "", f"Wind/Böen grenzwertig (Seitenwind {wind[3]} kt, Böen {wind[4]} kt)", f"Wind/Böen über Minimum (Seitenwind {wind[3]} kt, Böen {wind[4]} kt)")
 
     # Stufe
-    if night == "dunkel":
+    if night in ("dunkel", "tag_ausserhalb", "nachtflugverbot"):
         level = 3
-        gruende = [{"art": "nacht", "stufe": 3, "text": "außerhalb BCMT–ECET (Nacht)"}]
+        ntxt = "außerhalb BCMT–ECET (Nacht)" if night == "dunkel" else "Tag (NVFR erst ab ECET)" if night == "tag_ausserhalb" else "EDJA Nachtflugverbot (ab 23:00 Uhr)"
+        gruende = [{"art": "nacht", "stufe": 3, "text": ntxt}]
     else:
         if p_green >= st["p_gruen_min"] and not h.get("konflikt") and not h.get("blocker") and not unknown:
             level = 0
@@ -294,8 +295,8 @@ def rate_hour(cfg, h):
     out = {
         "t": iso(h["t"]), "lead_h": lead, "level": level, "level_name": LEVEL_NAMES[level],
         "sicherheit": sich, "nacht": night,
-        "p_gruen": None if night == "dunkel" else pround(p_green, lead, cfg),
-        "p_nicht_rot": None if night == "dunkel" else pround(p_nr, lead, cfg),
+        "p_gruen": None if night in ("dunkel", "tag_ausserhalb", "nachtflugverbot") else pround(p_green, lead, cfg),
+        "p_nicht_rot": None if night in ("dunkel", "tag_ausserhalb", "nachtflugverbot") else pround(p_nr, lead, cfg),
         "basis_klasse": bk, "sicht_klasse": vk,
         # Einzelgroessen mit Wahrscheinlichkeit (gleiche Rundung wie p_gruen: ab +3 h in 10-%-Schritten)
         "p_basis_ok": None if pbg is None or night == "dunkel" else pround(pbg, lead, cfg),
@@ -349,21 +350,21 @@ def _fmt_block(b, key, cfg):
     return {"von": iso(b[0]["_t"]), "bis": iso(b[-1]["_t"] + timedelta(hours=1)), "stunden": len(b), "p": round(round(p / 0.05) * 0.05, 2), "sicherheit": s}
 
 
-def compute_windows(hours, now, cfg):
+def compute_windows(hours, now, cfg, active_states=("tag",)):
     """Fenster je lokalem Tag. hours = Liste von rate_hour()-Ergebnissen (mit '_t' = datetime UTC).
-    Nur volle Stunden zwischen BCMT und ECET ('nacht' == 'tag'); vergangene Stunden zaehlen nicht."""
+    Nur volle aktive Stunden (Standard: 'tag' zwischen BCMT und ECET; NVFR: 'nvfr'); vergangene Stunden zaehlen nicht."""
     days = {}
     for h in hours:
         d = h["_t"].astimezone(BERLIN).date().isoformat()
         days.setdefault(d, []).append(h)
     res = []
     for d in sorted(days)[: cfg["fenster"]["max_tage"]]:
-        hs = sorted([h for h in days[d] if h["nacht"] == "tag" and h["_t"] + timedelta(hours=1) > now], key=lambda x: x["_t"])
+        hs = sorted([h for h in days[d] if h["nacht"] in active_states and h["_t"] + timedelta(hours=1) > now], key=lambda x: x["_t"])
         gr = _blocks(hs, lambda h: h["level"] == 0)
         ge = _blocks(hs, lambda h: h["level"] <= 1)
         bg = max(gr, key=lambda b: (len(b), -b[0]["lead_h"])) if gr else None
         be = max(ge, key=lambda b: (len(b), -b[0]["lead_h"])) if ge else None
-        # Wahrscheinlichkeit, ueberhaupt >= 1 gruene bzw. >= 1 nicht-rote (orange) Stunde zu bekommen (komonoton: max)
+        # Wahrscheinlichkeit, ueberhaupt >= 1 gruene bzw. nicht-rote Stunde zu bekommen (komonoton: max)
         p_any = max((h["p_gruen"] or 0) for h in hs) if hs else 0.0
         p_any_y = max((h["p_nicht_rot"] or 0) for h in hs) if hs else 0.0
         res.append({

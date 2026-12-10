@@ -321,6 +321,8 @@ def build(ctx):
     w_by_day = {}
     hours = []
     model = ctx["model"]
+    zeit = ctx.get("_zeit", "tag")
+    schluss = ctx.get("_schluss_uhr", 23)
     lead_max = max(0, int((max((parse_iso(k) for k in model["base"]), default=t0) - t0).total_seconds() // 3600))
     lead_max = min(lead_max, 120)
     taf = ctx.get("taf") or {}
@@ -331,7 +333,7 @@ def build(ctx):
         day = t.astimezone(BERLIN).date()
         if day not in w_by_day:
             w_by_day[day] = day_window(day, cfg["platz"]["lat"], cfg["platz"]["lon"], cfg["tag"]["sonnenhoehe_grad"])
-        night = _night(t, w_by_day[day])
+        night = nvfr_state(t, w_by_day[day], schluss) if zeit == "nacht_bis_23" else _night(t, w_by_day[day])
         samples = model["base"].get(k)
         bd = rt.Dist.from_samples(samples, kl["basis_ft"]) if samples and sum(1 for s in samples if s is not None) >= max(3, len(samples) // 2) else None
         vd = (ctx.get("vis") or {}).get(k)
@@ -426,9 +428,11 @@ def build(ctx):
         jetzt["begruendung_gegen"].insert(0, "Umgebung eingeschränkt/geschlossen, EDNH-Lage ohne lokale Evidenz unklar → vorsichtig bewertet")
         jetzt["begruendung"].insert(0, jetzt["begruendung_gegen"][0])
     vergleich = comparison({**ctx, "agg": agg}, jetzt) if hours else None
-    wins = rt.compute_windows(hours, now, cfg)
+    active = ("nvfr",) if zeit == "nacht_bis_23" else ("tag",)
+    wins = rt.compute_windows(hours, now, cfg, active_states=active)
+    min_gh = ctx.get("_min_green_h", 2)
     for w in wins:
-        w["stufe"] = rt.day_level(w)
+        w["stufe"] = rt.day_level(w, min_green_h=min_gh)
     for h in hours:
         h.pop("_t", None)
         h.pop("_ring_text", None)
@@ -442,3 +446,50 @@ def build(ctx):
 def _night(t, win):
     from fwutil import night_state
     return night_state(t, None, win)
+
+
+def nvfr_state(t, win, close_hour=23):
+    """Zeitstatus fuer NVFR (EDJA): 'nvfr' zwischen ECET und close_hour (Ortszeit), 'teil' bei ECET-Uebergang,
+    'tag_ausserhalb' vor ECET, 'nachtflugverbot' ab close_hour bzw. fruehmorgens (<6 Uhr)."""
+    hr = t.astimezone(BERLIN).hour
+    if hr >= close_hour or hr < 6:
+        return "nachtflugverbot"
+    if not win:
+        return "nvfr"
+    _, ecet = win
+    t1 = t + timedelta(hours=1)
+    if t1 <= ecet:
+        return "tag_ausserhalb"
+    if t >= ecet:
+        return "nvfr"
+    return "teil"
+
+
+def build_mode(ctx, mode_key):
+    """Berechnet eine zusaetzliche Modus-Bewertung ('ifr' fuer EDNH oder 'nvfr' fuer EDJA)."""
+    mcfg = (ctx["cfg"].get("modi") or {}).get(mode_key)
+    if not mcfg:
+        return None
+    cfg_m = dict(ctx["cfg"])
+    cfg_m["platz"] = {**ctx["cfg"]["platz"], **mcfg["platz"]}
+    cfg_m["platzrunde"] = {**ctx["cfg"]["platzrunde"], "gruen": mcfg["gruen"], "gelb": mcfg["gelb"]}
+    ctx_m = {**ctx, "cfg": cfg_m, "_zeit": mcfg.get("zeit", "tag"), "_schluss_uhr": mcfg.get("schluss_uhr", 23),
+             "_min_green_h": 1 if mcfg.get("zeit") == "nacht_bis_23" else 2}
+    if mcfg["platz"].get("icao") != ctx["cfg"]["platz"].get("icao"):
+        # Fremdplatz (z. B. EDJA bei NVFR): direkte Platz-METAR nutzen, keine EDNH-Webcam/Feedback uebernehmen
+        icao = mcfg["platz"]["icao"]
+        direct = [o for o in (ctx.get("obs") or []) if o.get("icao") == icao]
+        if direct:
+            o = direct[0]
+            b = o.get("base_agl_ft") if o.get("base_agl_ft") is not None else o.get("base_ft")
+            v = o.get("vis_km")
+            lv = ml.level_of(v, b, cfg_m)
+            ctx_m["agg"] = {"n": 1, "ids": [icao], "base_cap": b, "vis_cap": v, "base_median": b, "vis_median": v,
+                            "stufen": {icao: lv}, "n_rot": 1 if lv == 2 else 0, "n_gruen": 1 if lv == 0 else 0}
+        ctx_m["webcam"] = None
+        ctx_m["feedback"] = []
+        ctx_m["gelernt"] = None
+    elif ctx.get("obs") is not None:
+        ctx_m["agg"] = ml.aggregate(ctx["obs"], cfg_m)
+    res = build(ctx_m)
+    return {"jetzt": res["jetzt"], "stunden": res["stunden"], "tage": res["tage"], "deckel": res["deckel"]}

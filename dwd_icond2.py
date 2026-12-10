@@ -237,10 +237,21 @@ def main():
            "vis_quelle": vis_quelle, "om": om, "ens": ens, "taf": tafs, "dwd": dwd, "sat": sat, "webcam": wcam, "feedback": fb, "gelernt": gelernt}
     bew = assess.build(ctx)
     bew_full_hours = bew["stunden"]
+    modi_out = {}
+    for mk in ("ifr", "nvfr"):
+        try:
+            mb = assess.build_mode(ctx, mk)
+            if mb:
+                mb["stunden"] = compact_hours(mb["stunden"])
+                modi_out[mk] = mb
+        except Exception as e:  # noqa: BLE001
+            log(f"Modus {mk} fehlgeschlagen:", e)
 
     # ---- Altfelder (aeltere Karten-Versionen, z. B. HA auf dem NAS)
     hours_legacy, sicht_legacy = legacy_fields(d2, eu, t0, t0e, bew, vis_d, base_samples)
     bew["stunden"] = compact_hours(bew["stunden"])
+    if modi_out:
+        bew["modi"] = modi_out
     bew["lernstand"] = lernstand
     bew["modelle"] = {"basis": "ICON-D2 bis +48 h, danach ICON-EU", "sicht": vis_quelle}
     flog = jload("forecast_log.json", [])
@@ -287,6 +298,7 @@ def main():
         "stunden": hours_legacy,
         "bewertung": {"version": 2, "erzeugt": iso(now), "vom_fluglehrer_zu_bestaetigen": not CFG["platzrunde"]["vom_fluglehrer_bestaetigt"],
                       "schwellen": {"platzrunde": CFG["platzrunde"], "stufen": CFG["stufen"], "platz": CFG["platz"], "dichtehoehe": CFG["dichtehoehe"],
+                                    "modi": CFG.get("modi"),
                                     "betrieb": {k: CFG["betrieb"][k] for k in ("alter_hinweis_min", "alter_warn_min", "alter_veraltet_min", "ha_info_min")}},
                       "verifikation": {k: (verif or {}).get(k) for k in ("kennzahlen", "modellvergleich")}, "heartbeat": hb, **bew},
     }

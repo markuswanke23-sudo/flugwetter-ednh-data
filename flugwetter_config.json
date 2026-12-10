@@ -158,5 +158,33 @@
     "ceiling_log_tage": 14
   },
 
-  "dichtehoehe": { "gelb_ueber_platz_ft": 1500, "rot_ueber_platz_ft": 3000 }
+  "dichtehoehe": { "gelb_ueber_platz_ft": 1500, "rot_ueber_platz_ft": 3000 },
+
+  "modi": {
+    "vfr": {
+      "name": "VFR",
+      "platz": { "icao": "EDNH", "name": "Bad Wörishofen", "lat": 48.01, "lon": 10.60, "elev_m": 619, "rwy_kurs": 83, "pisten": ["08", "26"] },
+      "gruen": { "basis_agl_ft": 1500, "sicht_km": 5.0 },
+      "gelb":  { "basis_agl_ft": 1000, "sicht_km": 1.5 },
+      "zeit": "tag",
+      "stunden_von": 8, "stunden_bis": 21
+    },
+    "ifr": {
+      "name": "IFR",
+      "platz": { "icao": "EDNH", "name": "Bad Wörishofen", "lat": 48.01, "lon": 10.60, "elev_m": 619, "rwy_kurs": 83, "pisten": ["08", "26"] },
+      "gruen": { "basis_agl_ft": 800, "sicht_km": 2.5 },
+      "gelb":  { "basis_agl_ft": 400, "sicht_km": 1.5 },
+      "zeit": "tag",
+      "stunden_von": 8, "stunden_bis": 21
+    },
+    "nvfr": {
+      "name": "NVFR",
+      "platz": { "icao": "EDJA", "name": "Memmingen", "lat": 47.989, "lon": 10.239, "elev_m": 633, "rwy_kurs": 59, "pisten": ["06", "24"] },
+      "gruen": { "basis_agl_ft": 2000, "sicht_km": 8.0 },
+      "gelb":  { "basis_agl_ft": 1500, "sicht_km": 5.0 },
+      "zeit": "nacht_bis_23",
+      "schluss_uhr": 23,
+      "stunden_von": 16, "stunden_bis": 23
+    }
+  }
 }
