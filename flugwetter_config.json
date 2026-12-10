@@ -128,7 +128,7 @@
     "pixel_radius": 1
   },
 
-  "fenster": { "p_methode": "geo_min_produkt", "max_tage": 5 },
+  "fenster": { "p_methode": "mittel", "max_tage": 5 },
 
   "feedback": { "github_repo": "markuswanke23-sudo/flugwetter-ednh-data", "aufbewahren_tage": 30 },
 

@@ -337,10 +337,12 @@ def _blocks(hours, ok):
     return blocks
 
 
-def window_p(ps, method="geo_min_produkt"):
-    """Wahrscheinlichkeit, dass alle Stunden des Blocks gelingen: Naeherung zwischen komonoton (min) und unabhaengig (Produkt)."""
+def window_p(ps, method="mittel"):
+    """Wahrscheinlichkeit fuer ein Flugfenster: Mittelwert der Stunden (mittel), geo_min_produkt oder Produkt."""
     if not ps:
         return 0.0
+    if method == "mittel":
+        return sum(ps) / len(ps)
     mn, pr = min(ps), math.prod(ps)
     return math.sqrt(mn * pr) if method == "geo_min_produkt" else pr
 
