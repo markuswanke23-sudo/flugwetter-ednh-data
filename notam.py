@@ -1,4 +1,4 @@
-"""VFR-NOTAMs fuer das Gebiet Oberpfaffenhofen–Friedrichshafen / Augsburg–Alpenrand (via Autorouter / Eurocontrol EAD).
+"""VFR-NOTAMs fuer das Gebiet Oberpfaffenhofen–Friedrichshafen / Aalen–Alpenrand (via Autorouter / Eurocontrol EAD).
 
 Optional: benoetigt AUTOROUTER_USER und AUTOROUTER_PASS als Umgebungsvariablen (GitHub Secrets).
 Bei fehlenden Zugangsdaten oder API-Fehlern wird ein Hinweis zurueckgegeben, der Hauptlauf bricht nie ab.
@@ -6,6 +6,7 @@ Bei fehlenden Zugangsdaten oder API-Fehlern wird ein Hinweis zurueckgegeben, der
 import json
 import math
 import os
+import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
@@ -14,12 +15,12 @@ TOKEN_URL = "https://api.autorouter.aero/v1.0/oauth2/token"
 NOTAM_URL = "https://api.autorouter.aero/v1.0/notam"
 UA = "flugwetter-ednh/1.0"
 
-# Plaetze im Zielgebiet (EDNH + Oberpfaffenhofen bis Friedrichshafen, Augsburg bis Alpenrand)
-AIRFIELDS = ("EDNH", "EDJA", "ETSL", "ETHA", "EDMA", "EDMO", "EDNY", "EDMN", "EDMK", "EDNL", "EDNT", "EDMJ")
-QUERY_ITEMAS = ("EDMM",) + AIRFIELDS
+# Plaetze im Zielgebiet (EDNH + Oberpfaffenhofen bis Friedrichshafen, Aalen bis Alpenrand)
+AIRFIELDS = ("EDNH", "EDJA", "ETSL", "ETHA", "EDMA", "EDMO", "EDNY", "EDPA", "EDMN", "EDMK", "EDNL", "EDNT", "EDMJ", "EDNG", "EDNU")
+QUERY_ITEMAS = ("EDMM", "EDGG") + AIRFIELDS
 
-# Rechteck: Oberpfaffenhofen (11.28) bis Friedrichshafen (9.51), Augsburg (48.43) bis Alpenrand (~47.35)
-BBOX = {"lat_min": 47.35, "lat_max": 48.55, "lon_min": 9.40, "lon_max": 11.45}
+# Rechteck: Oberpfaffenhofen (11.28) bis Friedrichshafen (9.51), Aalen (48.78) bis Alpenrand (~47.35)
+BBOX = {"lat_min": 47.35, "lat_max": 48.90, "lon_min": 9.40, "lon_max": 11.45}
 
 # Reine IFR-Q-Codes (ILS/NDB/VOR/SID/STAR/IAP), fuer VFR uninteressant
 IFR_Q23 = {
@@ -238,8 +239,16 @@ def _get_token(user, password, timeout=20):
         headers={"User-Agent": UA, "Content-Type": "application/x-www-form-urlencoded", "Accept": "application/json"},
         method="POST",
     )
-    with urllib.request.urlopen(req, timeout=timeout) as r:
-        j = json.loads(r.read().decode("utf-8"))
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            j = json.loads(r.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        detail = ""
+        try:
+            detail = e.read().decode("utf-8", errors="ignore").strip()[:200]
+        except Exception:
+            pass
+        raise RuntimeError(f"Token HTTP {e.code}{(': ' + detail) if detail else ''}") from e
     tok = j.get("access_token")
     if not tok:
         raise RuntimeError("Autorouter: kein access_token erhalten")
@@ -256,8 +265,16 @@ def _fetch_rows(token, now_ts, horizon_h=24, timeout=25):
             url,
             headers={"User-Agent": UA, "Authorization": f"Bearer {token}", "Accept": "application/json"},
         )
-        with urllib.request.urlopen(req, timeout=timeout) as r:
-            j = json.loads(r.read().decode("utf-8"))
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                j = json.loads(r.read().decode("utf-8"))
+        except urllib.error.HTTPError as e:
+            detail = ""
+            try:
+                detail = e.read().decode("utf-8", errors="ignore").strip()[:200]
+            except Exception:
+                pass
+            raise RuntimeError(f"NOTAM HTTP {e.code}{(': ' + detail) if detail else ''}") from e
         batch = j.get("rows") or []
         rows.extend(batch)
         total = int(j.get("total") or 0)
@@ -281,7 +298,7 @@ def fetch(cfg, now):
             "ok": True,
             "konfiguriert": True,
             "quelle": "Autorouter (Eurocontrol EAD)",
-            "gebiet": "Oberpfaffenhofen–Friedrichshafen / Augsburg–Alpenrand (VFR bis FL100)",
+            "gebiet": "Oberpfaffenhofen–Friedrichshafen / Aalen–Alpenrand (VFR bis FL100)",
             "stand": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
             "anzahl": len(items),
             "items": items,
