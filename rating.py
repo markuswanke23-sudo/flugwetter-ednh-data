@@ -284,7 +284,9 @@ def rate_hour(cfg, h):
         sich = "belegt"
         p_claim = 1.0
     else:
-        p_claim = p_green if level == 0 else (1 - p_nr) if level == 2 else max(0.0, p_nr - p_green)
+        # Bei Gelb zaehlt die Sicherheit fuer "mindestens eingeschraenkt" (p_nr),
+        # damit eine Chance auf Gruen (besser als Gelb) die Sicherheit nicht auf "unklar" drueckt.
+        p_claim = p_green if level == 0 else (1 - p_nr) if level == 2 else p_nr
         sich = _sicherheit(p_claim, lead, cfg, h.get("belegt_ok", False))
         if h.get("konflikt") or unknown:
             sich = "unklar"
