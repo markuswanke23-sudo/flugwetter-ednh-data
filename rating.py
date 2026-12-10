@@ -363,13 +363,15 @@ def compute_windows(hours, now, cfg):
         ge = _blocks(hs, lambda h: h["level"] <= 1)
         bg = max(gr, key=lambda b: (len(b), -b[0]["lead_h"])) if gr else None
         be = max(ge, key=lambda b: (len(b), -b[0]["lead_h"])) if ge else None
-        # Wahrscheinlichkeit, ueberhaupt >= 1 gruene Stunde zu bekommen (komonoton: max)
+        # Wahrscheinlichkeit, ueberhaupt >= 1 gruene bzw. >= 1 nicht-rote (orange) Stunde zu bekommen (komonoton: max)
         p_any = max((h["p_gruen"] or 0) for h in hs) if hs else 0.0
+        p_any_y = max((h["p_nicht_rot"] or 0) for h in hs) if hs else 0.0
         res.append({
             "datum": d, "stunden_tag": len(hs),
             "gruen": _fmt_block(bg, "p_gruen", cfg) if bg else None,
             "gelb_oder_besser": _fmt_block(be, "p_nicht_rot", cfg) if be else None,
             "p_irgendwann_gruen": round(round(p_any / 0.1) * 0.1, 1),
+            "p_irgendwann_gelb": round(round(p_any_y / 0.1) * 0.1, 1),
             "n_gruen": sum(1 for h in hs if h["level"] == 0), "n_gelb": sum(1 for h in hs if h["level"] == 1), "n_rot": sum(1 for h in hs if h["level"] == 2),
         })
     return res
