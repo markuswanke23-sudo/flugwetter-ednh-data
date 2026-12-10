@@ -238,7 +238,7 @@ def main():
     bew = assess.build(ctx)
     bew_full_hours = bew["stunden"]
     modi_out = {}
-    for mk in ("ifr", "nvfr"):
+    for mk in ("nvfr",):
         try:
             mb = assess.build_mode(ctx, mk)
             if mb:

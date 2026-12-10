@@ -237,17 +237,6 @@ def test_ring_macht_gruene_stunde_unklar():
             assert b["level"] >= 1 and b["sicherheit"] == "unklar" or b["level"] == 2
 
 
-def test_modus_ifr_erlaubt_tiefere_basis():
-    """Bei Basis ~1100 ft und Sicht 3.5 km ist VFR eingeschraenkt/rot, IFR (ab 800 ft / 2.5 km) aber fliegbar (gruen)."""
-    now = datetime(2026, 12, 8, 10, 0, tzinfo=timezone.utc)
-    obs_mid = [m(ic, "0950", 2.5, [("BKN", 1500)], "", 4, 2) for ic in ("EDJA", "ETSL", "EDMA", "ETHL")]
-    ctx = make_ctx(now, obs_mid, base_ft=1100, vis_p=lambda i: (0, 0, 0, 1.0, 0, 0), n=4)
-    vfr = assess.build(ctx)
-    ifr = assess.build_mode(ctx, "ifr")
-    assert vfr["jetzt"]["level"] >= 1
-    assert ifr["jetzt"]["level"] == 0
-
-
 def test_modus_nvfr_bewertet_abend_bis_23_uhr_und_edja():
     """NVFR (EDJA): Stunden nach ECET bis 23 Uhr Ortszeit sind aktiv ('nvfr'), ab 23 Uhr Nachtflugverbot."""
     now = datetime(2026, 12, 9, 15, 0, tzinfo=timezone.utc)  # 16:00 Berlin (vor ECET ~17:01 Berlin)

@@ -169,14 +169,6 @@
       "zeit": "tag",
       "stunden_von": 8, "stunden_bis": 21
     },
-    "ifr": {
-      "name": "IFR",
-      "platz": { "icao": "EDNH", "name": "Bad Wörishofen", "lat": 48.01, "lon": 10.60, "elev_m": 619, "rwy_kurs": 83, "pisten": ["08", "26"] },
-      "gruen": { "basis_agl_ft": 800, "sicht_km": 2.5 },
-      "gelb":  { "basis_agl_ft": 400, "sicht_km": 1.5 },
-      "zeit": "tag",
-      "stunden_von": 8, "stunden_bis": 21
-    },
     "nvfr": {
       "name": "NVFR",
       "platz": { "icao": "EDJA", "name": "Memmingen", "lat": 47.989, "lon": 10.239, "elev_m": 633, "rwy_kurs": 59, "pisten": ["06", "24"] },
