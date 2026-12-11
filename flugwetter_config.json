@@ -139,10 +139,18 @@
     "wahrheit_beob_alter_min": 40
   },
 
+  "umkreis": {
+    "_hinweis": "METAR-Umland der Karte je Platzwahl. Favoriten werden immer gezeigt; danach Stationen mit aktuellem METAR im Radius (8 Sektoren N..NW, je Sektor zuerst die naechste) bis max_eintraege. ausgeblendet: Sektoren, die beim Auffuellen fehlen. Unter min_stationen waechst der Radius um schritt_nm bis radius_max_nm.",
+    "standard": { "radius_nm": 45, "radius_max_nm": 90, "schritt_nm": 15, "min_stationen": 4, "max_eintraege": 8, "max_alter_min": 90, "favoriten": [], "ausgeblendet": [] },
+    "plaetze": {
+      "EDNH": { "favoriten": ["EDJA", "ETSL", "ETHA", "EDMA", "ETHL", "EDNY"], "ausgeblendet": ["NO", "O"] }
+    },
+    "namen": { "ETHL": "Laupheim", "ETSN": "Neuburg", "ETSI": "Ingolstadt-Manching", "LSZH": "Zürich", "LSZR": "St. Gallen", "LSMD": "Dübendorf" }
+  },
   "anzeige": {
-    "_hinweis": "Anzeige 'Chance fliegbar' (Karte): Tendenz = laufende Stunde gegen tendenz_stunden spaeter; Pfeil hoch/runter erst ab tendenz_schwelle_pp Prozentpunkten. Fliegbar-Schwelle fuer das Beste Fenster: stufen.p_nicht_rot_min.",
-    "tendenz_stunden": 3,
-    "tendenz_schwelle_pp": 10
+    "_hinweis": "Anzeige 'Chance fliegbar' (Karte): Tendenz = erste gegen letzte Stunde des besten Fensters; Pfeil hoch/runter erst ab tendenz_schwelle_pp Prozentpunkten. Fliegbar-Schwelle fuer das Beste Fenster: stufen.p_nicht_rot_min.",
+    "tendenz_schwelle_pp": 10,
+    "chance_gruen_ab": 75
   },
   "gafor": {
     "_hinweis": "Karte: GAFOR gilt als veraltet, wenn der letzte Zeitabschnitt vorbei oder der Abruf aelter als veraltet_min ist.",

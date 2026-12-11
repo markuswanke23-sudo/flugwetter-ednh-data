@@ -86,3 +86,4 @@ def test_umland_nur_modellstunden_der_metar_stationen():
     assert u["ETHL"][0] == ["2026-12-11T09:00Z", 2000, 8.5]                # ab der laufenden Stunde, reine Modellwerte
     assert [r[0][11:13] for r in u["ETHL"]] == ["09", "10", "12"]          # fehlende Modelldaten werden nicht als wolkenlos gezeigt
     assert next(p for p in PLACES if p["icao"] == "ETHL")["nur_modell"]
+    assert sorted(plaetze.umland(CFG, orte, now, places=PLACES)) == ["EDDM", "EDNY", "ETHL"]   # Auswahlplaetze mit METAR zusaetzlich

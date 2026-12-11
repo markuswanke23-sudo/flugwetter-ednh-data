@@ -314,7 +314,7 @@ def main():
         "stunden": hours_legacy,
         "bewertung": {"version": 2, "erzeugt": iso(now), "vom_fluglehrer_zu_bestaetigen": not CFG["platzrunde"]["vom_fluglehrer_bestaetigt"],
                       "schwellen": {"platzrunde": CFG["platzrunde"], "stufen": CFG["stufen"], "platz": CFG["platz"], "dichtehoehe": CFG["dichtehoehe"],
-                                    "modi": CFG.get("modi"), "anzeige": CFG.get("anzeige"), "gafor": CFG.get("gafor"), "vorschau": CFG.get("vorschau"),
+                                    "modi": CFG.get("modi"), "anzeige": CFG.get("anzeige"), "umkreis": CFG.get("umkreis"), "gafor": CFG.get("gafor"), "vorschau": CFG.get("vorschau"),
                                     "betrieb": {k: CFG["betrieb"][k] for k in ("alter_hinweis_min", "alter_warn_min", "alter_veraltet_min", "ha_info_min")}},
                       "verifikation": {k: (verif or {}).get(k) for k in ("kennzahlen", "modellvergleich")}, "heartbeat": hb, **bew},
     }
@@ -325,7 +325,7 @@ def main():
         edja = ((orte.get("EDJA") or {}).get("bewertung") or {}).get("modi", {}).get("nvfr")
         if edja:                              # NVFR (EDJA) mit den Modelldaten von EDJA statt von EDNH
             doc["bewertung"].setdefault("modi", {})["nvfr"] = edja
-        doc["umland"] = plaetze.umland(CFG, orte, now)      # Modellwerte der METAR-Stationen (Vorschau ohne gueltiges TAF)
+        doc["umland"] = plaetze.umland(CFG, orte, now, places=PLAETZE)      # Modellwerte der METAR-Stationen (Vorschau ohne gueltiges TAF)
         jsave("icond2.json", doc)
     except Exception as e:  # noqa: BLE001
         log("Weitere Plaetze fehlgeschlagen (EDNH unberuehrt):", repr(e))

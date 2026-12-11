@@ -189,11 +189,11 @@ def document(ctx, bew, now, t0, t0e, hours_legacy, sicht_legacy, compact):
             "bewertung": {"version": 2, "erzeugt": iso(now), **bew}}
 
 
-def umland(cfg, orte, now, stunden=15):
-    """Modellwerte je METAR-Station fuer die Vorschau der Karte: {icao: [[stunde, basis_ft ueber Grund (9999 = keine), sicht_km]]}."""
+def umland(cfg, orte, now, stunden=15, places=()):
+    """Modellwerte je METAR-Station (auch Auswahlplaetze mit METAR, die im Umkreis erscheinen koennen) fuer die Vorschau der Karte: {icao: [[stunde, basis_ft ueber Grund (9999 = keine), sicht_km]]}."""
     ab, bis = iso(now.replace(minute=0, second=0, microsecond=0)), iso(now + timedelta(hours=stunden))
     out = {}
-    for s in cfg["stationen"]["metar"] + cfg["stationen"].get("anzeige_nur", []):
+    for s in cfg["stationen"]["metar"] + cfg["stationen"].get("anzeige_nur", []) + [p for p in places if p.get("metar")]:
         d = orte.get(s["icao"]) or {}
         sicht = {h["t"]: h.get("vis_km_cal") for h in d.get("sicht_stunden") or []}
         rows = [[h["t"], h["basis_roh_ft"], sicht.get(h["t"])] for h in d.get("stunden") or [] if ab <= h["t"] <= bis and h.get("basis_roh_ft") is not None]
