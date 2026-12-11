@@ -8,3 +8,5 @@ model_cache_eu.json
 grid_cache.json
 model_partial.json
 .stage_list
+plaetze_cache.json
+plaetze/

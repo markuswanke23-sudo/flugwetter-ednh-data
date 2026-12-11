@@ -47,7 +47,7 @@ def station_meta(cfg):
     out = {}
     for s in cfg["stationen"]["metar"] + cfg["stationen"].get("anzeige_nur", []):
         d = dict(s)
-        d["km"] = round(haversine_km(cfg["platz"]["lat"], cfg["platz"]["lon"], s["lat"], s["lon"]), 1)
+        d["km"] = max(0.1, round(haversine_km(cfg["platz"]["lat"], cfg["platz"]["lon"], s["lat"], s["lon"]), 1))   # nie 0: Gewicht 1/d^2
         d["dz_m"] = s["elev_m"] - cfg["platz"]["elev_m"]
         out[s["icao"]] = d
     return out

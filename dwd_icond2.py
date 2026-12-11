@@ -25,6 +25,7 @@ import metarlib as ml
 import net
 import notam
 import omdata
+import plaetze
 import rating as rt
 import satellite
 import visibility as vis
@@ -34,6 +35,7 @@ from net import log
 
 CFG = fwconfig.load()
 OUT = sys.argv[1] if len(sys.argv) > 1 else "."
+PLAETZE = plaetze.load()       # weitere Plaetze: je eine volle Bewertung in plaetze/<ICAO>.json
 T_START = time.time()          # Laufbeginn: Grundlage fuer das Auslassen von ICON-EU nach langem ICON-D2-Lauf
 
 
@@ -57,7 +59,7 @@ def load_model_d2(status):
     cache = jload("model_cache.json", {})
     try:
         run = im.latest_run()
-        if cache.get("run") != run or (cache.get("model") and "ring" not in cache["model"][0]):
+        if cache.get("run") != run or (cache.get("model") and ("ring" not in cache["model"][0] or not im.has_points(cache["model"]))):
             log("ICON-D2-Lauf", run, "- rechne Modell (Kern + 10-km-Ring) ...")
             model = im.compute_model(run)
             if im.is_complete(model):
@@ -111,7 +113,7 @@ def load_model_eu(status=None, t_start=None):
             log("ICON-EU-Lauf", run, f"uebersprungen: ICON-D2 hat schon {(time.time() - t_start) / 60:.0f} min gebraucht")
             if status is not None:
                 status["eu_uebersprungen"] = run
-        elif cache.get("run") != run:
+        elif cache.get("run") != run or not im.has_points(cache.get("model")):
             log("neuer ICON-EU-Lauf", run, "- rechne ...")
             model = im.compute_model_eu(run)
             if im.is_complete(model):
@@ -143,7 +145,7 @@ def satellite_log(sat, now):
 def main():
     now = datetime.now(timezone.utc)
     status = {}
-    im.configure(CFG, OUT)
+    im.configure(CFG, OUT, extra=plaetze.points(CFG, PLAETZE))
     prev = jload("icond2.json", {})
 
     d2 = load_model_d2(status)
@@ -211,9 +213,9 @@ def main():
     except Exception as e:  # noqa: BLE001
         log("Open-Meteo fehlgeschlagen:", e)
     ens = omdata.fetch_ensemble(CFG)
-    vis_info, vis_d, vis_quelle = {}, {}, "keine"
+    vis_info, vis_d, vis_quelle, vis_cal = {}, {}, "keine", None
     try:
-        cal = vis.get_calibration(CFG, now, OUT)
+        cal = vis_cal = vis.get_calibration(CFG, now, OUT)
         omc = net.get_json(f"https://api.open-meteo.com/v1/forecast?latitude={CFG['platz']['lat']}&longitude={CFG['platz']['lon']}&hourly={vis.CAL_VARS}&forecast_days=5&timezone=UTC", 40, source="open-meteo-kal")
         if cal:
             vis_d = vis.vis_dists(CFG, cal, omc)
@@ -312,6 +314,15 @@ def main():
                       "verifikation": {k: (verif or {}).get(k) for k in ("kennzahlen", "modellvergleich")}, "heartbeat": hb, **bew},
     }
     jsave("icond2.json", doc)
+    # Weitere Plaetze erst NACH der EDNH-Datei: ein Fehler oder Zeitabbruch hier laesst EDNH unberuehrt
+    try:
+        orte = plaetze.run(CFG, PLAETZE, ctx, d2, eu, t0, t0e, OUT, legacy_fields, compact_hours, vis_cal, T_START)
+        edja = ((orte.get("EDJA") or {}).get("bewertung") or {}).get("modi", {}).get("nvfr")
+        if edja:                              # NVFR (EDJA) mit den Modelldaten von EDJA statt von EDNH
+            doc["bewertung"].setdefault("modi", {})["nvfr"] = edja
+            jsave("icond2.json", doc)
+    except Exception as e:  # noqa: BLE001
+        log("Weitere Plaetze fehlgeschlagen (EDNH unberuehrt):", repr(e))
     log("ok", iso(t0), "Stand", iso(now), "Stufe jetzt", bew["jetzt"]["level_name"], "Deckel", bew["deckel"], "Status", hb["status"])
     return exit_code(hb)
 

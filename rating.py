@@ -156,11 +156,12 @@ def vis_klasse(km, cfg):
 def wind_probs(cfg, w, g, dirdeg, ens=None):
     """(p_gruen, p_nicht_rot, text, stufe) fuer Wind/Boeen/Seitenwind.
     ens = Liste von (w, g, dir) der Ensemble-Laeufe (optional)."""
-    wc, rwy = cfg["platzrunde"]["wind"], cfg["platz"]["rwy_kurs"]
+    wc = cfg["platzrunde"]["wind"]
+    rwys = [cfg["platz"]["rwy_kurs"]] + ([cfg["platz"]["rwy_kurs2"]] if cfg["platz"].get("rwy_kurs2") is not None else [])
 
     def lvl(w_, g_, d_):
         g_ = max(g_ if g_ is not None else w_, w_)
-        xw = g_ * abs(math.sin(math.radians((d_ or 0) - rwy)))
+        xw = g_ * min(abs(math.sin(math.radians((d_ or 0) - r))) for r in rwys)      # zwei Pisten: die guenstigere
         red = xw > wc["seitenwind_kt"] or g_ > wc["boeen_kt"]
         yel = xw > wc["gelb_anteil_seitenwind"] * wc["seitenwind_kt"] or g_ > wc["gelb_anteil_boeen"] * wc["boeen_kt"] or (g_ - w_) >= wc["boe_diff_gelb_kt"]
         return 2 if red else 1 if yel else 0, xw, g_

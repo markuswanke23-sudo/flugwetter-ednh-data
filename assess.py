@@ -207,17 +207,18 @@ def comparison(ctx, jetzt):
     worst = max((u["stufe"] for u in umg), default=None)
     zu = [u for u in umg if u["stufe"] >= 1]
     ed = ["offen", "eingeschränkt", "zu", "Nacht"][jetzt["level"]]
+    platz = cfg["platz"]["name"]
     if jetzt["level"] in (1, 2) and zu and not jetzt.get("lokal", {}).get("fuer") and not jetzt.get("lokal", {}).get("gegen"):
         ed = "unklar" if jetzt["level"] == 1 else ed
     near = umg[0] if umg else None
     if not near:
-        zeile = f"Keine aktuellen Nachbar-METAR · Bad Wörishofen (geschätzt): {ed}"
+        zeile = f"Keine aktuellen Nachbar-METAR · {platz} (geschätzt): {ed}"
     elif len(zu) >= 2:
         words = sorted({u["wort"] for u in zu})
-        zeile = f"Umgebung ({', '.join(u['name'] for u in zu)}): {'/'.join(words)} · Bad Wörishofen (geschätzt): {ed}"
+        zeile = f"Umgebung ({', '.join(u['name'] for u in zu)}): {'/'.join(words)} · {platz} (geschätzt): {ed}"
     else:
         shown = zu[0] if zu else near
-        zeile = f"{shown['name']}: {shown['wort']} · Bad Wörishofen (geschätzt): {ed}"
+        zeile = f"{shown['name']}: {shown['wort']} · {platz} (geschätzt): {ed}"
     dwd = []
     for sid, d in sorted((ctx.get("dwd") or {}).items(), key=lambda kv: kv[1].get("km", 999)):
         dwd.append({"id": sid, "name": d["name"], "km": d.get("km"), "elev_m": d["elev_m"], "rolle": d["rolle"], "alter_min": d["age"],
@@ -314,6 +315,12 @@ def build(ctx):
         g = cfg["platzrunde"]["gruen"]
         return (bd0.p_ge(g["basis_agl_ft"]) if bd0 else 0.0) * (vd0.p_ge(g["sicht_km"]) if vd0 else 0.0)
 
+    # Meldet der Platz selbst METAR und ist er offen, ist das der staerkste lokale Beleg: die Prognose darf dann angehoben werden
+    platz_metar = agg["n"] == 1 and agg["ids"] == [cfg["platz"]["icao"]]
+    if platz_metar and obs_level == 0 and not ev["gegen"]:
+        can_raise = True
+    raise_w = (0.9, 0.6, 0.3) if platz_metar else (0.7, 0.4, 0.15)
+
     pm0 = p_model(iso(t0))
     if pm0 >= 0.5:
         can_raise = False        # Modell stimmt jetzt mit der Beobachtung ueberein: nichts anzuheben (und nie einen Nebelbeginn wegmischen)
@@ -360,7 +367,7 @@ def build(ctx):
             if vd is not None and cv is not None:
                 vd = vd.cap(cv)
             if can_raise and lead <= 2 and p_model(k) <= pm0 + 0.1:
-                w = (0.7, 0.4, 0.15)[lead]
+                w = raise_w[lead]
                 if bd is not None and agg.get("base_median") is not None:
                     bd = rt.Dist.point(min(agg["base_median"], 5000), kl["basis_ft"]).mix(bd, w) if True else bd
                 if vd is not None and agg.get("vis_median") is not None:
@@ -409,8 +416,11 @@ def build(ctx):
     jetzt.pop("_t", None)
     jetzt["ring_text"] = jetzt.pop("_ring_text", None)
     pos, neg = [], []
-    if agg["n"]:
-        pos.append(f"{agg['n']} Nachbar-METAR im Filter ({', '.join(agg['ids'])}), Basis auf EDNH umgerechnet")
+    icao = cfg["platz"]["icao"]
+    if agg["n"] and agg["ids"] == [icao]:
+        pos.append(f"METAR am Platz ({icao})")
+    elif agg["n"]:
+        pos.append(f"{agg['n']} Nachbar-METAR im Filter ({', '.join(agg['ids'])}), Basis auf {icao} umgerechnet")
     for f in ev["fuer"]:
         pos.append(f["text"])
     for a in ev["gegen"]:
@@ -425,7 +435,7 @@ def build(ctx):
     jetzt["begruendung"] = [g["text"] for g in jetzt.get("grund", [])] + neg + pos
     jetzt["lokal"] = {"sicht_besser": ev["vis_gate"], "basis_besser": ev["base_gate"], "fuer": [f["text"] for f in ev["fuer"]], "gegen": [a["text"] for a in ev["gegen"]]}
     if obs_level is not None and obs_level >= 1 and not (ev["vis_gate"] and ev["base_gate"]) and jetzt.get("level") in (1, 2):
-        jetzt["begruendung_gegen"].insert(0, "Umgebung eingeschränkt/geschlossen, EDNH-Lage ohne lokale Evidenz unklar → vorsichtig bewertet")
+        jetzt["begruendung_gegen"].insert(0, f"Umgebung eingeschränkt/geschlossen, {icao}-Lage ohne lokale Evidenz unklar → vorsichtig bewertet")
         jetzt["begruendung"].insert(0, jetzt["begruendung_gegen"][0])
     vergleich = comparison({**ctx, "agg": agg}, jetzt) if hours else None
     active = ("nvfr",) if zeit == "nacht_bis_23" else ("tag",)

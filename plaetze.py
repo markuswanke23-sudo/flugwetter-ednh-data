@@ -1,0 +1,239 @@
+"""Volle Bewertung fuer alle weiteren Plaetze, mit derselben Logik wie EDNH -> <ausgabe>/plaetze/<ICAO>.json.
+
+Je Platz: ICON-D2/EU-Basis aus den eigenen Gitterzellen (iconmodel.EXTRA), Open-Meteo fuer Wind und Sicht, METAR/TAF
+(eigener METAR, sonst Nachbarplaetze). Webcam, Satellit, DWD-Stationen, Pilot-Rueckmeldung und Lernkorrektur gibt es
+nur fuer EDNH. Die Dateien werden vom Workflow ohne Versionsgeschichte veroeffentlicht (Zweig 'plaetze').
+"""
+import copy
+import json
+import os
+import time
+from datetime import datetime, timedelta, timezone
+
+import assess
+import iconmodel as im
+import metarlib as ml
+import net
+import omdata
+import visibility as vis
+from fwutil import iso, parse_iso
+from net import log
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+OM_URL = "https://api.open-meteo.com/v1/forecast"
+ENS_URL = "https://ensemble-api.open-meteo.com/v1/ensemble"
+CACHE_FILE = "plaetze_cache.json"
+ENS_TTL_H = 6               # das ECMWF-Ensemble kommt nur alle 6 h neu (schont das Open-Meteo-Kontingent)
+ENS_CHUNK = 6
+BUDGET_MIN = 30             # nach dieser Laufzeit keine weiteren Plaetze mehr (Workflow-Schritt: 35 min)
+
+
+def load(path=None):
+    """Weitere Plaetze (EDNH steht ebenfalls in der Liste: fuer seine NVFR-Datei, gerechnet mit den EDNH-Daten)."""
+    try:
+        with open(path or os.path.join(HERE, "plaetze.json"), encoding="utf-8") as f:
+            return json.load(f)["plaetze"]
+    except Exception as e:  # noqa: BLE001
+        log("Platzliste nicht lesbar:", e)
+        return []
+
+
+def points(cfg, places):
+    """Plaetze mit eigenen Gitterzellen (alle ausser dem Hauptplatz)."""
+    return [p for p in places if p["icao"] != cfg["platz"]["icao"]]
+
+
+def station_pool(cfg, places):
+    """Alle METAR-Stationen: die konfigurierten plus jeder Platz der Liste, der selbst METAR meldet."""
+    pool = [dict(s) for s in cfg["stationen"]["metar"]]
+    have = {s["icao"] for s in pool} | {s["icao"] for s in cfg["stationen"].get("anzeige_nur", [])}
+    for p in places:
+        if p.get("metar") and p["icao"] not in have:
+            pool.append({"icao": p["icao"], "name": p["name"], "lat": p["lat"], "lon": p["lon"], "elev_m": p["elev_m"], "gewicht": 1.0})
+    return pool
+
+
+def config_for(cfg, p, pool):
+    """Konfiguration mit diesem Platz als Bezugspunkt (Schwellen unveraendert)."""
+    c = copy.deepcopy(cfg)
+    c["platz"] = {k: p[k] for k in ("icao", "name", "lat", "lon", "elev_m", "rwy_kurs", "rwy_kurs2") if k in p}
+    only = copy.deepcopy(cfg["stationen"].get("anzeige_nur", []))
+    own = [s for s in only if s["icao"] == p["icao"]]            # am eigenen Platz zaehlt auch eine sonst nur angezeigte Station
+    c["stationen"]["metar"] = copy.deepcopy(pool) + own
+    c["stationen"]["anzeige_nur"] = [s for s in only if s["icao"] != p["icao"]]
+    for mode in (c.get("modi") or {}).values():
+        mode["platz"] = dict(c["platz"])
+    return c
+
+
+def _jload(path, default):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:  # noqa: BLE001
+        return default
+
+
+def _jsave(path, obj):
+    with open(path + ".tmp", "w", encoding="utf-8") as f:
+        json.dump(obj, f, ensure_ascii=False, separators=(",", ":"))
+    os.replace(path + ".tmp", path)
+
+
+def _multi(base, places, query, source, timeout=60):
+    """Open-Meteo mit mehreren Orten in einem Abruf -> Liste in der Reihenfolge von places."""
+    lat = ",".join(str(p["lat"]) for p in places)
+    lon = ",".join(str(p["lon"]) for p in places)
+    j = net.get_json(f"{base}?latitude={lat}&longitude={lon}&{query}", timeout, source=source)
+    out = j if isinstance(j, list) else [j]
+    if len(out) != len(places):
+        raise ValueError(f"{source}: {len(out)} statt {len(places)} Orte")
+    return out
+
+
+def fetch_hourly(places):
+    q = f"hourly={omdata.OM_VARS}&wind_speed_unit=kn&forecast_days=5&timezone=UTC"
+    return {p["icao"]: omdata._hours(j) for p, j in zip(places, _multi(OM_URL, places, q, "open-meteo-plaetze"))}
+
+
+def fetch_calvars(places):
+    q = f"hourly={vis.CAL_VARS}&forecast_days=5&timezone=UTC"            # Einheiten wie beim Training der Kalibrierung (km/h)
+    return {p["icao"]: j for p, j in zip(places, _multi(OM_URL, places, q, "open-meteo-plaetze-kal"))}
+
+
+def _members(h):
+    sfx = [k[len("wind_speed_10m"):] for k in h if k.startswith("wind_speed_10m")]
+    out = {}
+    for i, t in enumerate(h.get("time", [])):
+        mem = []
+        for s in sfx:
+            w = (h.get("wind_speed_10m" + s) or [None] * (i + 1))[i]
+            g = (h.get("wind_gusts_10m" + s) or [None] * (i + 1))[i]
+            d = (h.get("wind_direction_10m" + s) or [None] * (i + 1))[i]
+            if w is not None:
+                mem.append([w, g if g is not None else w, d])
+        out[t[:13] + ":00Z"] = mem
+    return out
+
+
+def fetch_ensemble(places, out_dir, now):
+    """{icao: {stunde: [(wind, boe, richtung)]}}, ENS_TTL_H Stunden zwischengespeichert. Fehlende Plaetze: ohne Ensemble."""
+    path = os.path.join(out_dir, CACHE_FILE)
+    cache = _jload(path, {})
+    data = cache.get("data") or {}
+    try:
+        fresh = (now - parse_iso(cache["at"])) < timedelta(hours=ENS_TTL_H)
+    except Exception:  # noqa: BLE001
+        fresh = False
+    if fresh and all(p["icao"] in data for p in places):
+        return data
+    got = {}
+    q = "hourly=wind_speed_10m,wind_direction_10m,wind_gusts_10m&models=ecmwf_ifs025&wind_speed_unit=kn&forecast_days=5&timezone=UTC"
+    for i in range(0, len(places), ENS_CHUNK):
+        part = places[i:i + ENS_CHUNK]
+        try:
+            for p, j in zip(part, _multi(ENS_URL, part, q, "open-meteo-plaetze-ensemble", 90)):
+                got[p["icao"]] = _members(j.get("hourly") or {})
+        except Exception as e:  # noqa: BLE001
+            log("Ensemble Plaetze fehlgeschlagen:", e)
+    if len(got) == len(places):
+        _jsave(path, {"at": iso(now), "data": got})
+    return {**data, **got}
+
+
+def _vis(cfg, cal, omc):
+    if cal:
+        d = vis.vis_dists(cfg, cal, omc)
+        return {k: v[0] for k, v in d.items()}, d
+    d = {}
+    for k, (_, mv) in vis.om_rows(omc).items():
+        P = vis.shift_down([1.0 if i == vis.vclass(mv) else 0.0 for i in range(6)], 0.3)
+        d[k[:13] + ":00Z"] = (assess.rt.Dist(vis.CLASS_EDGES, P), mv, mv, vis.vclass(mv), 0.0)
+    return {k: v[0] for k, v in d.items()}, d
+
+
+def _model(d2, eu, t0, t0e, icao, alter_h):
+    pts = im.point_model(d2["model"], icao)
+    base = im.samples_d2(pts, t0)
+    if t0e is not None and eu.get("model") and icao in eu["model"][0].get("plaetze", {}):
+        d2_end = t0 + timedelta(hours=im.STEPS[-1])
+        extra = im.samples_eu(im.point_model(eu["model"], icao, eu=True), t0e, d2_end + timedelta(hours=1))
+        base.update({k: v for k, v in extra.items() if k not in base})
+    return pts, {"ring": im.ring_d2(pts, t0), "base": base, "alter_h": alter_h, "incomplete": not d2.get("komplett", True), "lauf": iso(t0)}
+
+
+def build_place(ctx_main, cfg_p, p, model, metars, om, ens, cal, omc):
+    """-> (ctx, vis_voll) fuer diesen Platz; ctx wie in dwd_icond2.main."""
+    now_ts = ctx_main["now"].timestamp()
+    obs = ml.latest_per_station(metars, cfg_p, now_ts)
+    own = [o for o in obs if o["ic"] == p["icao"]]
+    if own:                                   # eigener METAR am Platz geht vor Nachbarn
+        obs = own
+    vis_d, vis_full = _vis(cfg_p, cal, omc)
+    ctx = {"cfg": cfg_p, "now": ctx_main["now"], "obs": obs, "agg": ml.aggregate(obs, cfg_p),
+           "obs_trend": ml.obs_trend([m for m in metars if not own or m.get("icaoId") == p["icao"]], cfg_p, now_ts),
+           "model": model, "vis": vis_d, "vis_quelle": ctx_main["vis_quelle"], "om": om, "ens": ens, "taf": ctx_main["taf"],
+           "dwd": {}, "sat": None, "webcam": None, "feedback": [], "gelernt": None}
+    return ctx, vis_full
+
+
+def document(ctx, bew, now, t0, t0e, hours_legacy, sicht_legacy, compact):
+    nvfr = assess.build_mode(ctx, "nvfr")
+    bew["stunden"] = compact(bew["stunden"])
+    if nvfr:
+        nvfr["stunden"] = compact(nvfr["stunden"])
+        bew["modi"] = {"nvfr": nvfr}
+    bew["modelle"] = {"basis": "ICON-D2 bis +48 h, danach ICON-EU", "sicht": ctx["vis_quelle"]}
+    return {"icao": ctx["cfg"]["platz"]["icao"], "generated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "lauf": iso(t0), "eu_lauf": None if t0e is None else iso(t0e), "stunden": hours_legacy, "sicht_stunden": sicht_legacy,
+            "bewertung": {"version": 2, "erzeugt": iso(now), **bew}}
+
+
+def run(cfg, places, ctx_main, d2, eu, t0, t0e, out_dir, legacy_fields, compact, cal, t_start=None):
+    """Rechnet alle Plaetze und schreibt je eine Datei. Fehler bei einem Platz beruehren die anderen und EDNH nicht.
+    -> {icao: dokument}"""
+    now = ctx_main["now"]
+    target = os.path.join(out_dir, "plaetze")
+    os.makedirs(target, exist_ok=True)
+    pts = points(cfg, places)
+    pool = station_pool(cfg, places)
+    alter_h = (now - t0).total_seconds() / 3600
+    ids = ",".join(s["icao"] for s in pool + cfg["stationen"].get("anzeige_nur", []))
+    metars, tafs = [], {}
+    try:
+        metars = net.get_json(f"https://aviationweather.gov/api/data/metar?ids={ids}&format=json&hours={cfg['metar']['hours']}", 30, source="metar-plaetze") or []
+        for t in net.get_json(f"https://aviationweather.gov/api/data/taf?ids={ids}&format=json", 30, source="taf-plaetze") or []:
+            tafs[t.get("icaoId")] = t
+    except Exception as e:  # noqa: BLE001
+        log("METAR/TAF der Plaetze fehlgeschlagen:", e)
+    om = fetch_hourly(pts)                    # ohne Wind keine Bewertung: Fehler bricht hier ab (Karte schaetzt dann selbst)
+    omc = fetch_calvars(pts)
+    ens = fetch_ensemble(pts, out_dir, now)
+    main = {**ctx_main, "taf": {**tafs, **(ctx_main.get("taf") or {})}}
+    out = {}
+    for p in places:
+        ic = p["icao"]
+        if t_start is not None and (time.time() - t_start) / 60 > BUDGET_MIN:
+            log("Plaetze: Zeitbudget erschoepft, Rest ausgelassen ab", ic)
+            break
+        try:
+            if ic == cfg["platz"]["icao"]:
+                # Hauptplatz: dieselben Eingaben wie icond2.json, nur die NVFR-Bewertung bezogen auf EDNH statt EDJA
+                cfg_p = copy.deepcopy(cfg)
+                for mode in (cfg_p.get("modi") or {}).values():
+                    mode["platz"] = dict(cfg["platz"])
+                ctx = {**ctx_main, "cfg": cfg_p}
+                bew, hours, sicht = assess.build(ctx), [], []
+            else:
+                cfg_p = config_for(cfg, p, pool)
+                d2_pts, model = _model(d2, eu, t0, t0e, ic, alter_h)
+                ctx, vis_full = build_place(main, cfg_p, p, model, metars, om[ic], ens.get(ic) or {}, cal, omc[ic])
+                bew = assess.build(ctx)
+                hours, sicht = legacy_fields({"model": d2_pts}, eu, t0, t0e, bew, vis_full, model["base"])
+            doc = document(ctx, bew, now, t0, t0e, hours, sicht, compact)
+            _jsave(os.path.join(target, ic + ".json"), doc)
+            out[ic] = doc
+        except Exception as e:  # noqa: BLE001
+            log(f"Platz {ic} fehlgeschlagen:", repr(e))
+    log(f"Plaetze: {len(out)}/{len(places)} berechnet")
+    return out

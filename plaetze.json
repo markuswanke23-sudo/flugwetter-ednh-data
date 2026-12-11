@@ -1,0 +1,28 @@
+{
+  "_hinweis": "Alle Plaetze der Auswahl in card.js (AIRFIELDS). Jeder wird wie EDNH bewertet und als plaetze/<ICAO>.json veroeffentlicht.",
+  "plaetze": [
+    {"icao": "EDNH", "name": "Bad Wörishofen", "lat": 48.01, "lon": 10.6, "elev_m": 619, "rwy_kurs": 83, "metar": false},
+    {"icao": "EDJA", "name": "Memmingen", "lat": 47.989, "lon": 10.239, "elev_m": 633, "rwy_kurs": 59, "metar": true},
+    {"icao": "EDMN", "name": "Mindelheim", "lat": 48.109, "lon": 10.525, "elev_m": 566, "rwy_kurs": 84, "metar": false},
+    {"icao": "EDMK", "name": "Kempten-Durach", "lat": 47.693, "lon": 10.341, "elev_m": 713, "rwy_kurs": 70, "metar": false, "rwy_kurs2": 160},
+    {"icao": "EDNL", "name": "Leutkirch", "lat": 47.859, "lon": 10.015, "elev_m": 639, "rwy_kurs": 59, "metar": false},
+    {"icao": "EDMT", "name": "Tannheim", "lat": 48.012, "lon": 10.1, "elev_m": 577, "rwy_kurs": 88, "metar": false},
+    {"icao": "ETSL", "name": "Lechfeld", "lat": 48.186, "lon": 10.861, "elev_m": 553, "rwy_kurs": 31, "metar": true},
+    {"icao": "ETHA", "name": "Altenstadt", "lat": 47.834, "lon": 10.866, "elev_m": 739, "rwy_kurs": 62, "metar": true},
+    {"icao": "EDMA", "name": "Augsburg", "lat": 48.425, "lon": 10.932, "elev_m": 462, "rwy_kurs": 69, "metar": true},
+    {"icao": "EDMO", "name": "Oberpfaffenhofen", "lat": 48.081, "lon": 11.283, "elev_m": 593, "rwy_kurs": 44, "metar": true},
+    {"icao": "EDMJ", "name": "Jesenwang", "lat": 48.175, "lon": 11.128, "elev_m": 568, "rwy_kurs": 68, "metar": false},
+    {"icao": "EDTM", "name": "Mengen", "lat": 48.054, "lon": 9.373, "elev_m": 554, "rwy_kurs": 72, "metar": true},
+    {"icao": "EDTD", "name": "Donaueschingen", "lat": 47.973, "lon": 8.522, "elev_m": 680, "rwy_kurs": 175, "metar": true},
+    {"icao": "EDNY", "name": "Friedrichshafen", "lat": 47.671, "lon": 9.511, "elev_m": 417, "rwy_kurs": 61, "metar": true},
+    {"icao": "EDMQ", "name": "Donauwörth", "lat": 48.703, "lon": 10.852, "elev_m": 400, "rwy_kurs": 84, "metar": false},
+    {"icao": "EDPA", "name": "Aalen-Heidenheim", "lat": 48.778, "lon": 10.265, "elev_m": 584, "rwy_kurs": 88, "metar": false},
+    {"icao": "EDTY", "name": "Schwäbisch Hall", "lat": 49.118, "lon": 9.784, "elev_m": 400, "rwy_kurs": 103, "metar": true},
+    {"icao": "EDNG", "name": "Giengen/Brenz", "lat": 48.636, "lon": 10.214, "elev_m": 494, "rwy_kurs": 74, "metar": false},
+    {"icao": "EDDS", "name": "Stuttgart", "lat": 48.69, "lon": 9.222, "elev_m": 389, "rwy_kurs": 72, "metar": true},
+    {"icao": "EDDM", "name": "München", "lat": 48.354, "lon": 11.786, "elev_m": 453, "rwy_kurs": 81, "metar": true},
+    {"icao": "LSZR", "name": "St. Gallen", "lat": 47.485, "lon": 9.561, "elev_m": 398, "rwy_kurs": 98, "metar": true},
+    {"icao": "LOWI", "name": "Innsbruck", "lat": 47.26, "lon": 11.344, "elev_m": 581, "rwy_kurs": 78, "metar": true},
+    {"icao": "LOWS", "name": "Salzburg", "lat": 47.793, "lon": 13.004, "elev_m": 430, "rwy_kurs": 152, "metar": true}
+  ]
+}

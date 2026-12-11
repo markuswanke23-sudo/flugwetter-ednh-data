@@ -33,6 +33,7 @@ jobs:
             model_cache_eu.json
             grid_cache.json
             model_partial.json
+            plaetze_cache.json
           key: fwcache-none
           restore-keys: fwcache-
       - name: Daten berechnen
@@ -55,7 +56,8 @@ jobs:
             model_cache_eu.json
             grid_cache.json
             model_partial.json
-          key: fwcache-${{ hashFiles('model_cache.json', 'model_cache_eu.json', 'grid_cache.json', 'model_partial.json') }}
+            plaetze_cache.json
+          key: fwcache-${{ hashFiles('model_cache.json', 'model_cache_eu.json', 'grid_cache.json', 'model_partial.json', 'plaetze_cache.json') }}
       - name: Ausgabe pruefen
         id: validate
         if: always() && (steps.calc.outcome == 'success' || steps.calc.outcome == 'failure')
@@ -79,6 +81,16 @@ jobs:
             git pull --rebase --autostash origin "${GITHUB_REF_NAME}" || { git rebase --abort || true; echo "::error::Rebase-Konflikt (Bot und Mensch haben dieselbe Datei geaendert)"; exit 1; }
           done
           echo "::error::push fehlgeschlagen"; exit 1
+      # Bewertungen der weiteren Plaetze (plaetze/<ICAO>.json, zusammen einige MB je Lauf): als EIN Commit ohne Vorgaenger auf den
+      # Zweig 'plaetze' geschoben und jedes Mal ueberschrieben, damit das Repo nicht mit jedem Lauf waechst. Karte liest sie von dort.
+      - name: Weitere Plaetze veroeffentlichen
+        if: always() && (steps.calc.outcome == 'success' || steps.calc.outcome == 'failure')
+        run: |
+          ls plaetze/*.json >/dev/null 2>&1 || { echo "keine Platzdateien"; exit 0; }
+          export GIT_INDEX_FILE="$RUNNER_TEMP/plaetze.index"
+          git --work-tree=plaetze add -A
+          commit=$(git -c user.name=icond2-bot -c user.email=icond2-bot@users.noreply.github.com commit-tree "$(git write-tree)" -m "Plaetze")
+          git push -f origin "$commit:refs/heads/plaetze"
       - name: Fehlschlag melden
         if: always() && (steps.calc.outcome == 'failure' || steps.validate.outcome == 'failure')
         run: |

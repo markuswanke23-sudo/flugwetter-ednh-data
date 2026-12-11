@@ -30,6 +30,7 @@ EU_STEPS = list(range(36, 79)) + list(range(81, 121, 3))             # stuendlic
 STEPS = list(range(0, 49))
 LEVELS = list(range(65, 39, -1))                                     # Schichten 65 (unten) .. 40 (~8100 ft ueber Grund)
 LAT, LON = 48.01, 10.60
+EXTRA = []                  # weitere Plaetze [(icao, lat, lon)]: ihre Gitterzellen werden aus denselben GRIB-Dateien mitgelesen
 OUTDIR = "."
 GRID_FILE = "grid_cache.json"
 PARTIAL_FILE = "model_partial.json"
@@ -40,9 +41,10 @@ GRID_VERSION = 1
 _sleep = time.sleep         # fuer Tests ersetzbar
 
 
-def configure(cfg, outdir=None):
-    global LAT, LON, OUTDIR, GRID_TTL_DAYS, RETRY_PAUSE_S, THREADS
+def configure(cfg, outdir=None, extra=()):
+    global LAT, LON, EXTRA, OUTDIR, GRID_TTL_DAYS, RETRY_PAUSE_S, THREADS
     LAT, LON = cfg["platz"]["lat"], cfg["platz"]["lon"]
+    EXTRA = [(p["icao"], p["lat"], p["lon"]) for p in extra]
     if outdir is not None:
         OUTDIR = outdir
     m = cfg.get("modell", {})
@@ -137,19 +139,49 @@ RING_KM = 10.0
 RING_NAMES = ("N", "O", "S", "W")
 
 
-def _core(la, lo):
-    d = (la - LAT) ** 2 + ((lo - LON) * np.cos(np.radians(LAT))) ** 2
+def _core(la, lo, lat=None, lon=None):
+    lat, lon = LAT if lat is None else lat, LON if lon is None else lon
+    d = (la - lat) ** 2 + ((lo - lon) * np.cos(np.radians(lat))) ** 2
     return np.argsort(d)[:9]
 
 
-def _ring(la, lo):
-    kx = np.cos(np.radians(LAT))
+def _ring(la, lo, lat=None, lon=None):
+    lat0, lon0 = LAT if lat is None else lat, LON if lon is None else lon
+    kx = np.cos(np.radians(lat0))
 
     def nearest(lat, lon):
         return int(np.argmin((la - lat) ** 2 + ((lo - lon) * kx) ** 2))
 
     dlat, dlon = RING_KM / 111.2, RING_KM / (111.2 * kx)
-    return np.array([nearest(LAT + dlat, LON), nearest(LAT, LON + dlon), nearest(LAT - dlat, LON), nearest(LAT, LON - dlon)])
+    return np.array([nearest(lat0 + dlat, lon0), nearest(lat0, lon0 + dlon), nearest(lat0 - dlat, lon0), nearest(lat0, lon0 - dlon)])
+
+
+def _geometry_d2(la, lo):
+    """13 Zellen je Platz (9 Kern + 4 Ring); EDNH zuerst, danach EXTRA in Listenreihenfolge."""
+    return np.concatenate([f(la, lo, *p) for p in [(None, None)] + [(a, o) for _, a, o in EXTRA] for f in (_core, _ring)])
+
+
+def _geometry_eu(la, lo):
+    return np.concatenate([_core(la, lo, *p) for p in [(None, None)] + [(a, o) for _, a, o in EXTRA]])
+
+
+def has_points(model):
+    """True, wenn der (zwischengespeicherte) Modellstand alle weiteren Plaetze enthaelt."""
+    return not EXTRA or bool(model and all(ic in model[0].get("plaetze", {}) for ic, _, _ in EXTRA))
+
+
+def point_model(model, icao, eu=False):
+    """Modellstand eines weiteren Platzes in der Form des EDNH-Stands (fuer samples_d2 / ring_d2 / samples_eu)."""
+    out = []
+    for m in model:
+        c = m["plaetze"][icao]
+        e = {"cells": c[:9], "cl_low": None, "cl_tot": None}
+        if eu:
+            e["s"] = m["s"]
+        else:
+            e["ring"] = c[9:]
+        out.append(e)
+    return out
 
 
 def nine_cells(base=None):
@@ -195,6 +227,8 @@ def _static(kind, base, run, hhl_levels, geometry):
     Aus grid_cache.json, wenn juenger als GRID_TTL_DAYS und Platz/Ring/Schichten unveraendert; sonst neu geholt und gespeichert.
     geometry(la, lo) -> Zellindizes (Kern + ggf. Ring)."""
     key = {"lat": LAT, "lon": LON, "ring_km": RING_KM, "hhl": list(hhl_levels), "version": GRID_VERSION}
+    if EXTRA:
+        key["plaetze"] = [list(p) for p in EXTRA]
     gc = _jload(GRID_FILE, {})
     e = gc.get(kind)
     if e and e.get("key") == key and time.time() - e.get("saved", 0) < GRID_TTL_DAYS * 86400 and e.get("cells") and e.get("hhl"):
@@ -350,12 +384,14 @@ def _fetch_fields(kind, base, run, levels, steps, st):
 
 
 def compute_model(run):
-    cells, hh, clc, extra = _load_fields("d2", BASE, run, LEVELS, STEPS, list(range(66, LEVELS[-1] - 1, -1)),
-                                         lambda la, lo: np.concatenate([_core(la, lo), _ring(la, lo)]))
+    cells, hh, clc, extra = _load_fields("d2", BASE, run, LEVELS, STEPS, list(range(66, LEVELS[-1] - 1, -1)), _geometry_d2)
     out = []
     for s in STEPS:
-        sc = [_scan(LEVELS, s, clc, hh, hh[66], c) for c in range(13)]
-        out.append({"cells": sc[:9], "ring": sc[9:], "cl_low": extra.get(("CLCL", s)), "cl_tot": extra.get(("CLCT", s))})
+        sc = [_scan(LEVELS, s, clc, hh, hh[66], c) for c in range(13 * (1 + len(EXTRA)))]
+        e = {"cells": sc[:9], "ring": sc[9:13], "cl_low": extra.get(("CLCL", s)), "cl_tot": extra.get(("CLCT", s))}
+        if EXTRA:
+            e["plaetze"] = {ic: sc[13 * (k + 1):13 * (k + 2)] for k, (ic, _, _) in enumerate(EXTRA)}
+        out.append(e)
     return out
 
 
@@ -371,10 +407,15 @@ def latest_run_eu():
 
 
 def compute_model_eu(run):
-    cells, hh, clc, extra = _load_fields("eu", BASE_EU, run, EU_LEVELS, EU_STEPS, list(range(75, EU_LEVELS[-1] - 1, -1)),
-                                         lambda la, lo: _core(la, lo))
-    return [{"s": s, "cells": [_scan(EU_LEVELS, s, clc, hh, hh[75], c) for c in range(9)], "cl_low": extra.get(("CLCL", s)), "cl_tot": extra.get(("CLCT", s))}
-            for s in EU_STEPS]
+    cells, hh, clc, extra = _load_fields("eu", BASE_EU, run, EU_LEVELS, EU_STEPS, list(range(75, EU_LEVELS[-1] - 1, -1)), _geometry_eu)
+    out = []
+    for s in EU_STEPS:
+        sc = [_scan(EU_LEVELS, s, clc, hh, hh[75], c) for c in range(9 * (1 + len(EXTRA)))]
+        e = {"s": s, "cells": sc[:9], "cl_low": extra.get(("CLCL", s)), "cl_tot": extra.get(("CLCT", s))}
+        if EXTRA:
+            e["plaetze"] = {ic: sc[9 * (k + 1):9 * (k + 2)] for k, (ic, _, _) in enumerate(EXTRA)}
+        out.append(e)
+    return out
 
 
 # ------------------------------------------------------------------ Schattenvergleich: DWD-Feld CEILING (NICHT in der Bewertung)
