@@ -57,6 +57,22 @@ def observe(obs, agg, cfg, now):
             "vis_med": None if agg.get("vis_median") is None else round(agg["vis_median"], 2)}
 
 
+def referenz(obs, cfg):
+    """Tatsaechliche Lage fuer das Prognoselog (Kalibrierung): METAR am Platz, sonst die Nachbarn. None ohne frische Meldung."""
+    use = [o for o in obs if o["age"] <= 60 and o["ic"] == cfg["platz"].get("icao")] or [o for o in obs if o["in_filter"] and o["age"] <= 60]
+    if not use:
+        return None
+    vs = [(o["vis"], o["km"], o["gewicht"]) for o in use if o["vis"] is not None]
+    bs = [(min(o["base"], 5000), o["km"], o["gewicht"]) for o in use if o["base"] is not None]
+    winds = [o["wspd"] for o in use if o.get("wspd") is not None]
+    boeen = [o["wgst"] for o in use if o.get("wgst") is not None]
+    dirs = [o for o in use if isinstance(o.get("wdir"), (int, float))]
+    return {"t": iso(max(o["t"] for o in use)), "vis_km": round(ml.worst2(vs), 2) if vs else None,
+            "basis_ft": round(ml.worst2(bs)) if bs else None, "wdir": min(dirs, key=lambda o: o["km"])["wdir"] if dirs else None,
+            "wspd_kt": round(statistics.mean(winds), 1) if winds else None, "boe_kt": max(boeen) if boeen else None,
+            "quelle": sorted(o["ic"] for o in use)}
+
+
 def forecasts_for(T, flog, cfg):
     """{lead: [level, cv, p_gruen, basis_ft, vis_km]} aus dem Log (juengste Ausgabe je Vorlaufstunde)."""
     out = {}

@@ -265,6 +265,11 @@ def main():
         verif = jload("verification.json", {})
     try:
         entry = {"issued": iso(now), "run": iso(t0), "hours": []}
+        try:                                     # tatsaechliche Lage dieser Stunde (Wahrheit fuer tools/kalibrierung.py)
+            import verify
+            entry["ref"] = verify.referenz(obs, CFG)
+        except Exception as e:  # noqa: BLE001
+            log("Referenz fuers Log fehlgeschlagen:", e)
         lg = {h["t"]: h for h in hours_legacy}
         sl = {h["t"]: h for h in sicht_legacy}
         for h in bew["stunden"][: CFG["verifikation"]["log_stunden"] + 1]:
@@ -309,7 +314,7 @@ def main():
         "stunden": hours_legacy,
         "bewertung": {"version": 2, "erzeugt": iso(now), "vom_fluglehrer_zu_bestaetigen": not CFG["platzrunde"]["vom_fluglehrer_bestaetigt"],
                       "schwellen": {"platzrunde": CFG["platzrunde"], "stufen": CFG["stufen"], "platz": CFG["platz"], "dichtehoehe": CFG["dichtehoehe"],
-                                    "modi": CFG.get("modi"),
+                                    "modi": CFG.get("modi"), "anzeige": CFG.get("anzeige"), "gafor": CFG.get("gafor"),
                                     "betrieb": {k: CFG["betrieb"][k] for k in ("alter_hinweis_min", "alter_warn_min", "alter_veraltet_min", "ha_info_min")}},
                       "verifikation": {k: (verif or {}).get(k) for k in ("kennzahlen", "modellvergleich")}, "heartbeat": hb, **bew},
     }
