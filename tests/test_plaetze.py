@@ -73,3 +73,16 @@ def test_eigener_metar_hebt_modellnebel_nur_am_eigenen_platz():
 
     assert jetzt("EDDM") >= 0.85          # eigener METAR: wolkenlos -> Modellnebel wird angehoben
     assert jetzt("EDMO") < 0.2            # ein einzelner Nachbar reicht dafuer nicht
+
+
+def test_umland_nur_modellstunden_der_metar_stationen():
+    from datetime import datetime, timezone
+    now = datetime(2026, 12, 11, 9, 20, tzinfo=timezone.utc)
+    stunden = [{"t": f"2026-12-11T{h:02d}:00Z", "basis_ft": 500, "basis_roh_ft": None if h == 11 else 2000} for h in range(7, 13)]
+    sicht = [{"t": f"2026-12-11T{h:02d}:00Z", "vis_km": 1.0, "vis_km_cal": 8.5} for h in range(7, 13)]
+    orte = {ic: {"stunden": stunden, "sicht_stunden": sicht} for ic in ("ETHL", "EDNY", "EDDM")}
+    u = plaetze.umland(CFG, orte, now)
+    assert sorted(u) == ["EDNY", "ETHL"]                                   # nur METAR-Stationen der Karte
+    assert u["ETHL"][0] == ["2026-12-11T09:00Z", 2000, 8.5]                # ab der laufenden Stunde, reine Modellwerte
+    assert [r[0][11:13] for r in u["ETHL"]] == ["09", "10", "12"]          # fehlende Modelldaten werden nicht als wolkenlos gezeigt
+    assert next(p for p in PLACES if p["icao"] == "ETHL")["nur_modell"]

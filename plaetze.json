@@ -23,6 +23,7 @@
     {"icao": "EDDM", "name": "München", "lat": 48.354, "lon": 11.786, "elev_m": 453, "rwy_kurs": 81, "metar": true},
     {"icao": "LSZR", "name": "St. Gallen", "lat": 47.485, "lon": 9.561, "elev_m": 398, "rwy_kurs": 98, "metar": true},
     {"icao": "LOWI", "name": "Innsbruck", "lat": 47.26, "lon": 11.344, "elev_m": 581, "rwy_kurs": 78, "metar": true},
-    {"icao": "LOWS", "name": "Salzburg", "lat": 47.793, "lon": 13.004, "elev_m": 430, "rwy_kurs": 152, "metar": true}
+    {"icao": "LOWS", "name": "Salzburg", "lat": 47.793, "lon": 13.004, "elev_m": 430, "rwy_kurs": 152, "metar": true},
+    {"icao": "ETHL", "name": "Laupheim", "lat": 48.22, "lon": 9.91, "elev_m": 538, "nur_modell": true}
   ]
 }

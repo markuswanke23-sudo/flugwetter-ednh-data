@@ -148,6 +148,10 @@
     "_hinweis": "Karte: GAFOR gilt als veraltet, wenn der letzte Zeitabschnitt vorbei oder der Abruf aelter als veraltet_min ist.",
     "veraltet_min": 60
   },
+  "vorschau": {
+    "_hinweis": "Umland-Vorschau der Karte: ein TAF gilt nur innerhalb seiner Gueltigkeit und hoechstens taf_max_alter_h nach Ausgabe, sonst Modell.",
+    "taf_max_alter_h": 12
+  },
   "betrieb": {
     "_hinweis": "Altersstaffelung der Daten (generated_at) fuer Karte (Webapp + HA), HA-Ueberwachung und Heartbeat. bis hinweis: normal; hinweis-warn: Sicherheit max 'wahrscheinlich' + Altershinweis; warn-veraltet: 'Jetzt' max Gelb, Zukunftsfenster bleiben; ueber veraltet: Rot 'Daten veraltet, nicht verwenden', keine gruenen Fenster. ha_info_min: erste HA-Meldung (Info); kritisch in HA = alter_veraltet_min.",
     "alter_hinweis_min": 60,

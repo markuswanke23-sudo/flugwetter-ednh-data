@@ -189,6 +189,19 @@ def document(ctx, bew, now, t0, t0e, hours_legacy, sicht_legacy, compact):
             "bewertung": {"version": 2, "erzeugt": iso(now), **bew}}
 
 
+def umland(cfg, orte, now, stunden=15):
+    """Modellwerte je METAR-Station fuer die Vorschau der Karte: {icao: [[stunde, basis_ft ueber Grund (9999 = keine), sicht_km]]}."""
+    ab, bis = iso(now.replace(minute=0, second=0, microsecond=0)), iso(now + timedelta(hours=stunden))
+    out = {}
+    for s in cfg["stationen"]["metar"] + cfg["stationen"].get("anzeige_nur", []):
+        d = orte.get(s["icao"]) or {}
+        sicht = {h["t"]: h.get("vis_km_cal") for h in d.get("sicht_stunden") or []}
+        rows = [[h["t"], h["basis_roh_ft"], sicht.get(h["t"])] for h in d.get("stunden") or [] if ab <= h["t"] <= bis and h.get("basis_roh_ft") is not None]
+        if rows:
+            out[s["icao"]] = rows
+    return out
+
+
 def run(cfg, places, ctx_main, d2, eu, t0, t0e, out_dir, legacy_fields, compact, cal, t_start=None):
     """Rechnet alle Plaetze und schreibt je eine Datei. Fehler bei einem Platz beruehren die anderen und EDNH nicht.
     -> {icao: dokument}"""
@@ -224,6 +237,12 @@ def run(cfg, places, ctx_main, d2, eu, t0, t0e, out_dir, legacy_fields, compact,
                     mode["platz"] = dict(cfg["platz"])
                 ctx = {**ctx_main, "cfg": cfg_p}
                 bew, hours, sicht = assess.build(ctx), [], []
+            elif p.get("nur_modell"):                 # nur Modellwerte fuer die Umland-Vorschau, keine Bewertung/Datei
+                cfg_p = config_for(cfg, p, pool)
+                d2_pts, model = _model(d2, eu, t0, t0e, ic, alter_h)
+                hours, sicht = legacy_fields({"model": d2_pts}, eu, t0, t0e, {"stunden": []}, _vis(cfg_p, cal, omc[ic])[1], model["base"])
+                out[ic] = {"icao": ic, "stunden": hours, "sicht_stunden": sicht}
+                continue
             else:
                 cfg_p = config_for(cfg, p, pool)
                 d2_pts, model = _model(d2, eu, t0, t0e, ic, alter_h)
