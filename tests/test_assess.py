@@ -248,3 +248,13 @@ def test_modus_nvfr_bewertet_abend_bis_23_uhr_und_edja():
     assert by_hr[18]["nacht"] == "nvfr" and by_hr[18]["level"] == 0   # 19:00 Berlin: fliegbar
     assert by_hr[22]["nacht"] == "nachtflugverbot" and by_hr[22]["level"] == 3  # 23:00 Berlin: Nachtflugverbot
     assert nvfr["tage"][0]["gruen"] is not None
+
+
+def test_abgelaufenes_taf_zaehlt_nicht():
+    """Kommt kein neues TAF, liefert der Dienst noch das alte: ausserhalb der Gueltigkeit darf es nichts mehr bewirken."""
+    import metarlib as ml
+    taf = {"validTimeFrom": 1000, "validTimeTo": 5000, "fcsts": [{"timeFrom": 1000, "timeTo": 5000, "visib": "1", "clouds": [{"cover": "OVC", "base": 300}]}]}
+    assert ml.taf_state(taf, 2000)["base"] < 1000
+    assert ml.taf_state(taf, 5000) is None and ml.taf_state(taf, 90000) is None and ml.taf_state(taf, 500) is None
+    ohne = {"fcsts": taf["fcsts"]}
+    assert ml.taf_state(ohne, 2000) is not None and ml.taf_state(ohne, 6000) is None

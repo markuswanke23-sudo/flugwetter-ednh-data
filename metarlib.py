@@ -169,7 +169,13 @@ def taf_state(taf, ts, pessimistic=True):
     pessimistic: TEMPO/PROB/BECMG-Uebergang zaehlen als schlechtester Fall."""
     main = None
     over = None
-    for f in sorted((taf or {}).get("fcsts") or [], key=lambda x: x.get("timeFrom") or 0):
+    fcsts = (taf or {}).get("fcsts") or []
+    # ausserhalb der Gueltigkeit sagt ein TAF nichts (z. B. das letzte TAF von gestern, wenn kein neues kommt)
+    ab = (taf or {}).get("validTimeFrom") or min((f["timeFrom"] for f in fcsts if f.get("timeFrom") is not None), default=None)
+    bis = (taf or {}).get("validTimeTo") or max((f["timeTo"] for f in fcsts if f.get("timeTo") is not None), default=None)
+    if ab is None or bis is None or not ab <= ts < bis:
+        return None
+    for f in sorted(fcsts, key=lambda x: x.get("timeFrom") or 0):
         tf, tt, chg = f.get("timeFrom"), f.get("timeTo"), f.get("fcstChange")
         if tf is None or tt is None:
             continue

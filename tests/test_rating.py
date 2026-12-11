@@ -116,3 +116,14 @@ def test_basis_klassen_ueber_3000_ft():
     assert rt.base_klasse(6000, CFG) == ">5000"
     assert rt.base_klasse(9999, CFG) == ">5000"
     assert CFG["klassen"]["basis_genau_bis_ft"] == 5000
+
+
+def test_windgrund_nennt_das_ensemble_wenn_das_modell_unter_der_grenze_liegt():
+    import json
+    from pathlib import Path
+    import rating as rt
+    cfg = json.loads((Path(rt.__file__).parent / "flugwetter_config.json").read_text(encoding="utf-8"))
+    out = rt.rate_hour(cfg, {"t": datetime(2026, 12, 11, 12, tzinfo=timezone.utc), "lead": 0, "base": None, "vis": None,
+                             "wind": (0.0, 0.8, 0, 6, 15), "pp": 0, "night": "tag"})
+    text = next(g["text"] for g in out["grund"] if g["art"] == "wind")
+    assert "0 % der Ensemble-Läufe" in text and "unter Böen 18 kt" in text and "Modell: Böen 15 kt" in text
