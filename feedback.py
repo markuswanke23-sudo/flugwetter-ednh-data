@@ -1,4 +1,4 @@
-"""Pilot-Rueckmeldungen ("Platzrunden jetzt: moeglich / eingeschraenkt / nicht moeglich", optional Sicht/Basis grob).
+"""Pilot-Rueckmeldungen ("Jetzt am Platz: fliegbar / eingeschraenkt fliegbar / nicht fliegbar", optional Sicht/Basis grob).
 
 Weg (keine neuen Server, keine Geheimnisse im Browser): Die Webapp oeffnet ein vorbefuelltes GitHub-Issue im Datenrepo
 (Label 'feedback'); der Pilot bestaetigt mit einem Klick (eigenes GitHub-Konto). Die Pipeline liest die Issues (oeffentliche API,

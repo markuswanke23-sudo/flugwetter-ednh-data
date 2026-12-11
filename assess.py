@@ -139,10 +139,10 @@ def local_evidence(ctx):
         if 0 <= age <= 90:
             p = fb.get("platzrunde")
             if p == "moeglich":
-                vis_for.append({"quelle": "feedback", "text": f"Pilot-Rückmeldung {int(age)} min alt: Platzrunden möglich", "alter_min": int(age)})
+                vis_for.append({"quelle": "feedback", "text": f"Pilot-Rückmeldung {int(age)} min alt: fliegbar", "alter_min": int(age)})
                 base_for.append(vis_for[-1])
             elif p in ("nicht_moeglich", "eingeschraenkt"):
-                against.append({"quelle": "feedback", "text": f"Pilot-Rückmeldung {int(age)} min alt: Platzrunden {'nicht möglich' if p == 'nicht_moeglich' else 'eingeschränkt'}", "aspekt": "beides", "alter_min": int(age)})
+                against.append({"quelle": "feedback", "text": f"Pilot-Rückmeldung {int(age)} min alt: {'nicht fliegbar' if p == 'nicht_moeglich' else 'eingeschränkt fliegbar'}", "aspekt": "beides", "alter_min": int(age)})
                 gy = cfg["platzrunde"]["gelb"] if p == "nicht_moeglich" else cfg["platzrunde"]["gruen"]
                 caps.append(("vis", gy["sicht_km"] - 0.01, "Pilot"))
                 caps.append(("base", gy["basis_agl_ft"] - 1, "Pilot"))
@@ -181,9 +181,9 @@ def station_text(o, cfg):
     elif o["base"] < cfg["platzrunde"]["gelb"]["basis_agl_ft"]:
         word = "tiefe Wolken"
     elif lv >= 1:
-        word = "eingeschränkt"
+        word = "eingeschränkt fliegbar"
     else:
-        word = "offen"
+        word = "fliegbar"
     parts = []
     if o["base_agl"] < NONE_FT:
         parts.append(f"Basis {int(o['base_agl'])} ft AGL")
@@ -195,7 +195,7 @@ def station_text(o, cfg):
 
 
 def comparison(ctx, jetzt):
-    """Vergleichszeile 'Memmingen: Nebel · Bad Woerishofen (geschaetzt): offen' samt Gruenden."""
+    """Vergleichszeile 'Memmingen: Nebel · Bad Woerishofen (geschaetzt): fliegbar' samt Gruenden."""
     cfg = ctx["cfg"]
     umg = []
     for o in ctx["obs"]:
@@ -206,7 +206,7 @@ def comparison(ctx, jetzt):
                     "base_ednh_ft": None if o["base"] >= NONE_FT else o["base"]})
     worst = max((u["stufe"] for u in umg), default=None)
     zu = [u for u in umg if u["stufe"] >= 1]
-    ed = ["offen", "eingeschränkt", "zu", "Nacht"][jetzt["level"]]
+    ed = ["fliegbar", "eingeschränkt fliegbar", "nicht fliegbar", "Nacht"][jetzt["level"]]
     platz = cfg["platz"]["name"]
     if jetzt["level"] in (1, 2) and zu and not jetzt.get("lokal", {}).get("fuer") and not jetzt.get("lokal", {}).get("gegen"):
         ed = "unklar" if jetzt["level"] == 1 else ed

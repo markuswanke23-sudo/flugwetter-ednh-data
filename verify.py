@@ -139,7 +139,7 @@ def kennzahlen(stunden, cfg, now, tage=30):
     treffer = sum(1 for r in fall if (r[2][0] == 0) == (r[4] == "offen"))
     out["umgebung_schlecht_ednh_offen"] = {"n": len(fall), "n_ednh_offen": sum(1 for r in fall if r[4] == "offen"), "stunden_ohne_wahrheit": ohne,
                                            "trefferquote": _rate(treffer, len(fall)) if len(fall) >= 10 else None,
-                                           "hinweis": "Treffer = Prognose gruen genau dann, wenn EDNH laut Rueckmeldung/Webcam offen war"}
+                                           "hinweis": "Treffer = Prognose gruen genau dann, wenn EDNH laut Rueckmeldung/Webcam fliegbar war"}
 
     # Nebel/Dunst-Lagen: wie oft wurde 'nicht gruen' vorhergesagt?
     nb = [r for r in rows if r[3].get("fog") or (r[3].get("vis") is not None and r[3]["vis"] < 5.0)]

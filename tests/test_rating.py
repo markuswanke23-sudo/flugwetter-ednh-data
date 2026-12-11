@@ -132,9 +132,9 @@ def _stunde(wind, lead=20):
 
 def test_ensemble_40_prozent_rot_senkt_nur_die_chance():
     w = rt.wind_probs(CFG, 10, 15, 263, _lauf(20))
-    assert w[2] == 0 and w[1] == pytest.approx(0.8)                         # Chance x (1 - 0,5 * 0,4)
+    assert w[2] == 0 and w[1] == pytest.approx(0.6)                         # Chance x (1 - 1,0 * 0,4)
     r = _stunde(w)
-    assert r["level"] == 0 and r["p_nicht_rot"] == pytest.approx(0.8) and r["chance_basis"] == 1.0
+    assert r["level"] == 0 and r["p_nicht_rot"] == pytest.approx(0.6) and r["chance_basis"] == 1.0
     assert (r["ens_p_gelb"], r["ens_p_rot"]) == (0.4, 0.4)
     hinweis = next(g for g in r["grund"] if g["art"] == "wind")
     assert hinweis["stufe"] == 0 and hinweis["text"] == "ECMWF-Läufe: 40 % über Grenze"
@@ -146,7 +146,7 @@ def test_ensemble_status_ab_der_haelfte():
     w = rt.wind_probs(CFG, 10, 15, 263, _lauf(25, 22))                      # nur ueber "gut": gelb
     assert w[2] == 1 and w[1] == 1.0
     rot = _stunde(rt.wind_probs(CFG, 10, 15, 263, _lauf(30)))
-    assert rot["level"] == 2 and rot["p_nicht_rot"] == pytest.approx(0.7)
+    assert rot["level"] == 2 and rot["p_nicht_rot"] == pytest.approx(0.4)
     assert [g["text"] for g in rot["grund"]] == ["ECMWF-Läufe: 60 % über Grenze"]
 
 
@@ -209,4 +209,16 @@ def test_windgrenzen_tabelle(w, g, richtung, stufe):
 def test_windgrund_nennt_die_spanne_wenn_sie_der_anlass_ist():
     grund = next(x for x in _stunde(rt.wind_probs(CFG, 6, 19, 263))["grund"] if x["art"] == "wind")
     assert grund["text"] == "Wind/Böen über Minimum (Seitenwind 0 kt, Böen 19 kt, Böenspanne 13 kt)"
+
+
+def test_rot_deckelt_die_chance_aus_jeder_quelle():
+    assert CFG["anzeige"]["chance_deckel_rot"] == 40 and CFG["platzrunde"]["wind"]["abwertung_faktor"] == 1.0
+    ens = _stunde(rt.wind_probs(CFG, 10, 15, 263, _lauf(25)))               # Ensemble: Basis-Chance x 0,5 = 50 % -> 40 %
+    assert ens["level"] == 2 and ens["p_nicht_rot"] == pytest.approx(0.4) and ens["chance_basis"] == 1.0
+    wind = _stunde(rt.wind_probs(CFG, 20, 30, 263))                         # Modellwind ueber der roten Grenze
+    assert wind["level"] == 2 and wind["p_nicht_rot"] <= 0.4 and wind["p_gruen"] <= 0.4
+    unter = _stunde(rt.wind_probs(CFG, 10, 15, 263, _lauf(45)))             # 10 % bleiben unter dem Deckel
+    assert unter["p_nicht_rot"] == pytest.approx(0.1)
+    gelb = _stunde(rt.wind_probs(CFG, 12, 22, 263))                         # eingeschraenkt: kein Deckel
+    assert gelb["level"] == 1 and gelb["p_nicht_rot"] == 1.0
 

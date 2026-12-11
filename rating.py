@@ -15,7 +15,7 @@ from fwconfig import NONE_FT
 from fwutil import BERLIN, floor_hour, iso
 
 LEVEL_NAMES = ["gruen", "gelb", "rot", "nacht"]
-LEVEL_TEXT = ["Platzrunde möglich", "eingeschränkt", "nicht möglich", "Nacht"]
+LEVEL_TEXT = ["fliegbar", "eingeschränkt fliegbar", "nicht fliegbar", "Nacht"]
 
 
 # ------------------------------------------------------------------ Verteilung
@@ -307,7 +307,7 @@ def rate_hour(cfg, h):
         elif level == 0 and night == "teil":
             level = 1
         if level >= 1 and not gruende:
-            gruende.append({"art": "unsicher", "stufe": 1, "text": f"Wahrscheinlichkeit für „möglich“ nur {int(round(100 * s_green))} %"})
+            gruende.append({"art": "unsicher", "stufe": 1, "text": f"Wahrscheinlichkeit für „fliegbar“ nur {int(round(100 * s_green))} %"})
         if level == 2 and not any(x["stufe"] == 2 for x in gruende):
             gruende.append({"art": "unsicher", "stufe": 2, "text": f"Wahrscheinlichkeit für „nicht rot“ nur {int(round(100 * s_nr))} %"})
 
@@ -331,6 +331,10 @@ def rate_hour(cfg, h):
 
     if night != "dunkel" and info and info["zaehlt"] and info["text"] and not info["ens_stufe"] and level < 3:
         gruende.append({"art": "wind", "stufe": 0, "text": info["text"]})      # Anteil unter der Schwelle: nur nennen
+
+    if level == 2:                                         # rot (egal aus welcher Quelle): angezeigte Chance gedeckelt
+        deckel = cfg["anzeige"]["chance_deckel_rot"] / 100.0
+        p_green, p_nr = min(p_green, deckel), min(p_nr, deckel)
 
     out = {
         "t": iso(h["t"]), "lead_h": lead, "level": level, "level_name": LEVEL_NAMES[level],

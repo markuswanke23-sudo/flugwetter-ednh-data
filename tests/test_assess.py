@@ -118,7 +118,7 @@ def test_umgebung_nebel_mit_webcam_und_satellit_ist_gruen_mit_begruendung():
     j = res["jetzt"]
     assert j["level"] == 0 and j["sicherheit"] in ("wahrscheinlich", "belegt")
     assert any("Webcam" in t for t in j["begruendung"]) and any("Satellit" in t for t in j["begruendung"])
-    assert res["vergleich"]["zeile"].startswith("Memmingen: Nebel") and res["vergleich"]["zeile"].endswith("offen")
+    assert res["vergleich"]["zeile"].startswith("Memmingen: Nebel") and res["vergleich"]["zeile"].endswith("fliegbar")
 
 
 def test_nur_webcam_klar_reicht_nicht_fuer_die_basis():
