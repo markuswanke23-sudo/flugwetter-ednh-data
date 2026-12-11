@@ -396,7 +396,9 @@ def build(ctx):
         om = (ctx.get("om") or {}).get(k)
         pp = None
         if om:
-            wind = rt.wind_probs(cfg, om.get("wind_speed_10m"), om.get("wind_gusts_10m"), om.get("wind_direction_10m"), (ctx.get("ens") or {}).get(k))
+            # Beobachtung nur in der laufenden und naechsten Stunde; das Ensemble zaehlt erst ab morgen (heute nur Hinweis)
+            wind = rt.wind_probs(cfg, om.get("wind_speed_10m"), om.get("wind_gusts_10m"), om.get("wind_direction_10m"), (ctx.get("ens") or {}).get(k),
+                                 obs=[o for o in obs if o.get("in_filter")] if lead <= 1 else None, ens_zaehlt=day > now.astimezone(BERLIN).date())
             pp = om.get("precipitation_probability")
         h = {"t": t, "lead": lead, "base": bd, "vis": vd, "wind": wind, "pp": pp, "night": night, "konflikt": konflikt, "blocker": blockers,
              "belegt_ok": lead <= 1 and n_agree >= 2 and not ev["widerspruch"], "quelle_base": qb, "quelle_vis": qv}
@@ -427,6 +429,9 @@ def build(ctx):
         neg.append(a["text"])
     for n in ev["hinweise"]:
         pos.append(n)
+    for ic, tf in sorted(taf.items()):
+        if (metas.get(ic) or {}).get("km", 99) <= 40 and ml.taf_abgelaufen(tf, now.timestamp()):
+            pos.append(f"TAF {ic} abgelaufen – nicht gewertet")
     if why_diss:
         pos.append("Auflösung: " + ", ".join(why_diss))
     elif obs_level is not None and obs_level >= 1:
@@ -448,7 +453,7 @@ def build(ctx):
         h.pop("_ring_text", None)
     bw = {d.isoformat(): [iso(v[0]), iso(v[1])] if v else None for d, v in w_by_day.items()}
     return {"stunden": hours, "jetzt": jetzt, "tage": wins, "vergleich": vergleich, "bcmt_ecet": bw,
-            "obs_stufe": obs_level, "aufloesung": {"punkte": pts, "schnell": fast, "gruende": why_diss},
+            "ensemble": {"ok": bool(ctx.get("ens"))}, "obs_stufe": obs_level, "aufloesung": {"punkte": pts, "schnell": fast, "gruende": why_diss},
             "deckel": {"basis_ft": None if cap_b0 is None else round(cap_b0), "sicht_km": None if cap_v0 is None else round(cap_v0, 1),
                        "basis_aufgehoben": ev["base_gate"], "sicht_aufgehoben": ev["vis_gate"], "angehoben": bool(can_raise)}}
 

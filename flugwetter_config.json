@@ -13,7 +13,7 @@
     "vom_fluglehrer_bestaetigt": false,
     "gruen": { "basis_agl_ft": 1500, "sicht_km": 5.0 },
     "gelb":  { "basis_agl_ft": 1000, "sicht_km": 1.5 },
-    "wind": { "seitenwind_kt": 12, "boeen_kt": 22, "gelb_anteil_seitenwind": 0.75, "gelb_anteil_boeen": 0.8, "boe_diff_gelb_kt": 10 },
+    "wind": { "seitenwind_gut_kt": 10, "seitenwind_kt": 15, "boeen_gut_kt": 20, "boeen_kt": 25, "spanne_gut_kt": 8, "spanne_kt": 12, "ensemble_anteil_status": 0.5, "abwertung_faktor": 0.5, "hinweis_ab_anteil": 0.2, "ensemble_max_alter_h": 12 },
     "niederschlag_gelb_pct": 50,
     "teilstunde_max_stufe": "gelb"
   },

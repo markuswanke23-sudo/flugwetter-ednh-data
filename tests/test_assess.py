@@ -1,5 +1,6 @@
 """Nowcast und Gesamtbewertung: der Fall vom 08.12.2026, 'Umgebung Nebel / EDNH offen', Nacht, Modell-Wächter-Faelle."""
 from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 import assess
 import fixtures as fx
@@ -256,5 +257,24 @@ def test_abgelaufenes_taf_zaehlt_nicht():
     taf = {"validTimeFrom": 1000, "validTimeTo": 5000, "fcsts": [{"timeFrom": 1000, "timeTo": 5000, "visib": "1", "clouds": [{"cover": "OVC", "base": 300}]}]}
     assert ml.taf_state(taf, 2000)["base"] < 1000
     assert ml.taf_state(taf, 5000) is None and ml.taf_state(taf, 90000) is None and ml.taf_state(taf, 500) is None
+    assert ml.taf_abgelaufen(taf, 5000) and not ml.taf_abgelaufen(taf, 4999)
     ohne = {"fcsts": taf["fcsts"]}
     assert ml.taf_state(ohne, 2000) is not None and ml.taf_state(ohne, 6000) is None
+
+
+def test_ensemble_zaehlt_erst_ab_morgen():
+    """Alle Laeufe weit ueber der Grenze: heute aendert das nichts, ab morgen wird die Stunde rot."""
+    ruhig = make_ctx(NOW, CLEAR_DAY, n=48)
+    mit = make_ctx(NOW, CLEAR_DAY, n=48)
+    mit["ens"] = {k: [(25, 35, 260)] * 20 for k in mit["om"]}
+    a, b = assess.build(ruhig), assess.build(mit)
+    assert a["ensemble"] == {"ok": False} and b["ensemble"] == {"ok": True}
+    heute = NOW.astimezone(ZoneInfo("Europe/Berlin")).date()
+    morgen_geprueft = 0
+    for x, y in zip(a["stunden"], b["stunden"]):
+        if datetime.fromisoformat(x["t"].replace("Z", "+00:00")).astimezone(ZoneInfo("Europe/Berlin")).date() == heute:
+            assert (x["level"], x["p_nicht_rot"], x["sicherheit"]) == (y["level"], y["p_nicht_rot"], y["sicherheit"])
+        elif y["level"] < 3:
+            assert y["level"] == 2 and y["p_nicht_rot"] < (x["p_nicht_rot"] or 1)
+            morgen_geprueft += 1
+    assert morgen_geprueft

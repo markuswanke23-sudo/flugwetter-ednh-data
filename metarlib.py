@@ -164,6 +164,19 @@ def _worse(a, b):
     return {"vis": min(va) if va else None, "base": min(a.get("base", NONE_FT), b.get("base", NONE_FT))}
 
 
+def _taf_zeit(taf):
+    """(gueltig ab, gueltig bis) als Unix-Zeit, None wenn unbekannt"""
+    fcsts = (taf or {}).get("fcsts") or []
+    ab = (taf or {}).get("validTimeFrom") or min((f["timeFrom"] for f in fcsts if f.get("timeFrom") is not None), default=None)
+    bis = (taf or {}).get("validTimeTo") or max((f["timeTo"] for f in fcsts if f.get("timeTo") is not None), default=None)
+    return ab, bis
+
+
+def taf_abgelaufen(taf, jetzt_ts):
+    bis = _taf_zeit(taf)[1]
+    return bis is not None and jetzt_ts >= bis
+
+
 def taf_state(taf, ts, pessimistic=True):
     """Erwarteter Zustand (Sicht km, Basis ft AGL am Messplatz) laut TAF zum Zeitpunkt ts (Unix).
     pessimistic: TEMPO/PROB/BECMG-Uebergang zaehlen als schlechtester Fall."""
@@ -171,8 +184,7 @@ def taf_state(taf, ts, pessimistic=True):
     over = None
     fcsts = (taf or {}).get("fcsts") or []
     # ausserhalb der Gueltigkeit sagt ein TAF nichts (z. B. das letzte TAF von gestern, wenn kein neues kommt)
-    ab = (taf or {}).get("validTimeFrom") or min((f["timeFrom"] for f in fcsts if f.get("timeFrom") is not None), default=None)
-    bis = (taf or {}).get("validTimeTo") or max((f["timeTo"] for f in fcsts if f.get("timeTo") is not None), default=None)
+    ab, bis = _taf_zeit(taf)
     if ab is None or bis is None or not ab <= ts < bis:
         return None
     for f in sorted(fcsts, key=lambda x: x.get("timeFrom") or 0):

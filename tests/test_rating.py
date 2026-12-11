@@ -35,7 +35,7 @@ def test_dist_from_samples_and_quantile():
 
 
 def test_wind_probs_deterministic():
-    pg, pn, lvl, xw, g = rt.wind_probs(CFG, 5, 8, 260)
+    pg, pn, lvl, xw, g, _ = rt.wind_probs(CFG, 5, 8, 260)
     assert (pg, pn, lvl) == (1.0, 1.0, 0)
     pg, pn, lvl, *_ = rt.wind_probs(CFG, 20, 30, 170)           # Boeen 30 kt > 22
     assert lvl == 2 and pn == 0.0
@@ -116,3 +116,97 @@ def test_basis_klassen_ueber_3000_ft():
     assert rt.base_klasse(6000, CFG) == ">5000"
     assert rt.base_klasse(9999, CFG) == ">5000"
     assert CFG["klassen"]["basis_genau_bis_ft"] == 5000
+
+
+def _lauf(n_ueber, boe_ueber=27, richtung=263):
+    """50 Ensemble-Laeufe, n_ueber davon mit boe_ueber Boeen aus richtung, der Rest ruhig entlang der Piste"""
+    return [(boe_ueber - 6, boe_ueber, richtung)] * n_ueber + [(8, 12, 263)] * (50 - n_ueber)
+
+
+def _stunde(wind, lead=20):
+    base = rt.Dist.from_samples([3500] * 9, CFG["klassen"]["basis_ft"])
+    vis = rt.Dist(CAL_EDGES, [0, 0, 0, 0, 0, 1.0])
+    return rt.rate_hour(CFG, {"t": datetime(2026, 12, 12, 12, tzinfo=timezone.utc), "lead": lead, "base": base, "vis": vis,
+                              "wind": wind, "pp": 0, "night": "tag", "konflikt": [], "blocker": []})
+
+
+def test_ensemble_40_prozent_rot_senkt_nur_die_chance():
+    w = rt.wind_probs(CFG, 10, 15, 263, _lauf(20))
+    assert w[2] == 0 and w[1] == pytest.approx(0.8)                         # Chance x (1 - 0,5 * 0,4)
+    r = _stunde(w)
+    assert r["level"] == 0 and r["p_nicht_rot"] == pytest.approx(0.8) and r["chance_basis"] == 1.0
+    assert (r["ens_p_gelb"], r["ens_p_rot"]) == (0.4, 0.4)
+    hinweis = next(g for g in r["grund"] if g["art"] == "wind")
+    assert hinweis["stufe"] == 0 and hinweis["text"] == "ECMWF-Läufe: 40 % über Grenze"
+
+
+def test_ensemble_status_ab_der_haelfte():
+    assert rt.wind_probs(CFG, 10, 15, 263, _lauf(24))[2] == 0
+    assert rt.wind_probs(CFG, 10, 15, 263, _lauf(25))[2] == 2
+    w = rt.wind_probs(CFG, 10, 15, 263, _lauf(25, 22))                      # nur ueber "gut": gelb
+    assert w[2] == 1 and w[1] == 1.0
+    rot = _stunde(rt.wind_probs(CFG, 10, 15, 263, _lauf(30)))
+    assert rot["level"] == 2 and rot["p_nicht_rot"] == pytest.approx(0.7)
+    assert [g["text"] for g in rot["grund"]] == ["ECMWF-Läufe: 60 % über Grenze"]
+
+
+def test_ensemble_unter_dem_hinweisanteil_wird_nicht_erwaehnt():
+    r = _stunde(rt.wind_probs(CFG, 10, 15, 263, _lauf(9)))                  # 18 %
+    assert not r["grund"] and "ens_text" not in r
+    assert _stunde(rt.wind_probs(CFG, 10, 15, 263, _lauf(10)))["ens_text"] == "ECMWF-Läufe: 20 % über Grenze"
+
+
+def test_ensemble_seitenwind_je_lauf_aus_richtung_und_boeen():
+    quer = rt.wind_probs(CFG, 10, 15, 263, _lauf(50, 17, 173))              # 17 kt Boeen quer: Seitenwind > 15
+    assert quer[5]["p_rot"] == 1.0 and quer[2] == 2
+    laengs = rt.wind_probs(CFG, 10, 15, 263, _lauf(50, 17, 263))
+    assert laengs[5]["p_rot"] == 0.0 and laengs[2] == 0
+
+
+def test_boeenspanne_zaehlt_im_ensemble_nicht():
+    w = rt.wind_probs(CFG, 10, 15, 263, [(2, 19, 263)] * 50)                # Spanne 17 kt, Boeen unter 20
+    assert w[2] == 0 and w[5]["p_gelb"] == 0.0 and w[5]["text"] is None
+    assert rt.wind_probs(CFG, 2, 19, 263)[2] == 2                           # im Modell zaehlt die Spanne
+
+
+def test_heute_aendert_das_ensemble_nichts():
+    ohne = rt.wind_probs(CFG, 10, 15, 263, ens_zaehlt=False)
+    mit = rt.wind_probs(CFG, 10, 15, 263, _lauf(50), ens_zaehlt=False)
+    assert mit[:5] == ohne[:5] and mit[5]["text"] == "ECMWF-Läufe: 100 % über Grenze"
+    r = _stunde(mit)
+    assert r["level"] == 0 and r["p_nicht_rot"] == 1.0 and r["sicherheit"] == _stunde(ohne)["sicherheit"]
+    assert not r["grund"] and r["ens_text"]                                 # nur Hinweis fuer Tooltip/Info
+
+
+def test_fehlendes_ensemble_wird_ignoriert():
+    for ens in (None, [], _lauf(50)[:5]):
+        w = rt.wind_probs(CFG, 10, 15, 263, ens)
+        assert w[:3] == (1.0, 1.0, 0) and w[5]["p_rot"] is None
+        assert "ens_p_rot" not in _stunde(w) and not _stunde(w)["grund"]
+
+
+def test_modell_oder_beobachtung_ueber_der_grenze():
+    assert rt.wind_probs(CFG, 10, 19, 263)[2] == 1 and rt.wind_probs(CFG, 15, 27, 263)[2] == 2
+    ruhig = {"ic": "EDJA", "wspd": 8, "wgst": None, "wdir": 270}
+    boeig = {"ic": "ETHA", "wspd": 14, "wgst": 21, "wdir": 270}
+    assert rt.wind_probs(CFG, 10, 15, 263, obs=[boeig, ruhig, ruhig])[2] == 0           # nur ein Platz von drei
+    w = rt.wind_probs(CFG, 10, 15, 263, obs=[boeig, boeig, ruhig])
+    assert w[2] == 1
+    grund = next(g for g in _stunde(w, lead=0)["grund"] if g["art"] == "wind")
+    assert grund["text"] == "Wind/Böen grenzwertig (Seitenwind 0 kt, Böen 15 kt)"
+    assert rt.wind_probs(CFG, 10, 15, 263, obs=[{"ic": "EDJA", "wspd": 11, "wdir": "VRB"}])[2] == 1  # VRB: voller Seitenwind
+
+
+@pytest.mark.parametrize("w,g,richtung,stufe", [
+    (10, 10, 173, 0), (11, 11, 173, 1), (15, 15, 173, 1), (16, 16, 173, 2),       # Seitenwind (quer zur Bahn 08)
+    (14, 20, 263, 0), (15, 21, 263, 1), (17, 25, 263, 1), (18, 26, 263, 2),       # Boeen gesamt
+    (6, 14, 263, 0), (6, 15, 263, 1), (6, 18, 263, 1), (6, 19, 263, 2),           # Boeenspanne
+])
+def test_windgrenzen_tabelle(w, g, richtung, stufe):
+    assert rt.wind_probs(CFG, w, g, richtung)[2] == stufe
+
+
+def test_windgrund_nennt_die_spanne_wenn_sie_der_anlass_ist():
+    grund = next(x for x in _stunde(rt.wind_probs(CFG, 6, 19, 263))["grund"] if x["art"] == "wind")
+    assert grund["text"] == "Wind/Böen über Minimum (Seitenwind 0 kt, Böen 19 kt, Böenspanne 13 kt)"
+

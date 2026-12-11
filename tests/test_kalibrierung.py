@@ -1,3 +1,4 @@
+import pytest
 import json
 import os
 import sys
@@ -63,3 +64,8 @@ def test_referenz_nimmt_den_platz_vor_den_nachbarn():
     platz = verify.referenz([o("ETSA", vis=2.0), o("EDNH", km=0.1)], CFG)
     assert platz["quelle"] == ["EDNH"] and platz["vis_km"] == 9.0
     assert verify.referenz([o("EDNH", age=90)], CFG) is None
+
+
+def test_ensemble_faktor_wird_nur_aus_vortages_vorhersagen_bewertet():
+    r = kalibrierung.faktoren([(1.0, 0.4, True), (1.0, 0.8, False), (1.0, 0.0, True)])
+    assert r["n"] == 2 and r["brier"][0.0] == pytest.approx(0.5) and r["brier"][0.5] == pytest.approx(0.2)   # p_rot 0 zaehlt nicht

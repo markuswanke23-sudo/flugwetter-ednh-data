@@ -275,7 +275,8 @@ def main():
         for h in bew["stunden"][: CFG["verifikation"]["log_stunden"] + 1]:
             b_ft = (lg.get(h["t"]) or {}).get("basis_ft")
             entry["hours"].append({"t": h["t"], "basis_ft": None if b_ft is None else min(int(b_ft), 9999), "vis_km": (sl.get(h["t"]) or {}).get("vis_km"),
-                                   "level": h["level"], "p_gruen": h.get("p_gruen"), "p_nicht_rot": h.get("p_nicht_rot")})
+                                   "level": h["level"], "p_gruen": h.get("p_gruen"), "p_nicht_rot": h.get("p_nicht_rot"),
+                                   **{k: h[k] for k in ("ens_p_gelb", "ens_p_rot", "chance_basis") if k in h}})
         if not any(e["issued"][:13] == entry["issued"][:13] for e in flog):          # eine Ausgabe je Stunde (Log bleibt klein)
             flog.append(entry)
         cut = iso(now - timedelta(days=CFG["verifikation"]["log_tage"]))
@@ -339,7 +340,7 @@ def compact_hours(hours):
     for h in hours:
         c = {k: v for k, v in h.items() if k not in ("grund", "quelle_basis", "quelle_sicht")}
         g = [x["text"] for x in h.get("grund", [])]
-        c["grund"] = g if h["lead_h"] <= 24 else g[:2]
+        c["grund"] = g if h["lead_h"] <= 24 else g[:2] + [t for t in g[2:] if t.startswith("ECMWF")]
         out.append(c)
     return out
 

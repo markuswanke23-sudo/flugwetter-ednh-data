@@ -116,15 +116,16 @@ def _members(h):
     return out
 
 
-def fetch_ensemble(places, out_dir, now):
+def fetch_ensemble(places, out_dir, now, max_alter_h=12):
     """{icao: {stunde: [(wind, boe, richtung)]}}, ENS_TTL_H Stunden zwischengespeichert. Fehlende Plaetze: ohne Ensemble."""
     path = os.path.join(out_dir, CACHE_FILE)
     cache = _jload(path, {})
     data = cache.get("data") or {}
     try:
-        fresh = (now - parse_iso(cache["at"])) < timedelta(hours=ENS_TTL_H)
+        alter = now - parse_iso(cache["at"])
+        fresh = alter < timedelta(hours=ENS_TTL_H)
     except Exception:  # noqa: BLE001
-        fresh = False
+        alter, fresh = None, False
     if fresh and all(p["icao"] in data for p in places):
         return data
     got = {}
@@ -138,6 +139,8 @@ def fetch_ensemble(places, out_dir, now):
             log("Ensemble Plaetze fehlgeschlagen:", e)
     if len(got) == len(places):
         _jsave(path, {"at": iso(now), "data": got})
+    if alter is None or alter > timedelta(hours=max_alter_h):          # veraltetes Ensemble nicht mehr verwenden
+        data = {}
     return {**data, **got}
 
 
@@ -221,7 +224,7 @@ def run(cfg, places, ctx_main, d2, eu, t0, t0e, out_dir, legacy_fields, compact,
         log("METAR/TAF der Plaetze fehlgeschlagen:", e)
     om = fetch_hourly(pts)                    # ohne Wind keine Bewertung: Fehler bricht hier ab (Karte schaetzt dann selbst)
     omc = fetch_calvars(pts)
-    ens = fetch_ensemble(pts, out_dir, now)
+    ens = fetch_ensemble(pts, out_dir, now, cfg["platzrunde"]["wind"]["ensemble_max_alter_h"])
     main = {**ctx_main, "taf": {**tafs, **(ctx_main.get("taf") or {})}}
     out = {}
     for p in places:

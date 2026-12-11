@@ -33,9 +33,9 @@ def test_konfiguration_je_platz_mit_eigenem_metar_ohne_division_durch_null():
 def test_zweite_piste_zaehlt_die_guenstigere():
     c = plaetze.config_for(CFG, next(p for p in PLACES if p["icao"] == "EDMK"), [])
     eine = {**c, "platz": {k: v for k, v in c["platz"].items() if k != "rwy_kurs2"}}
-    # Wind aus 160 Grad mit 15 kt: quer zur Piste 07/25, genau auf der Piste 16/34
-    assert rt.wind_probs(eine, 15, 15, 160)[2] == 2
-    assert rt.wind_probs(c, 15, 15, 160)[2] == 0
+    # Wind aus 160 Grad mit 16 kt: quer zur Piste 07/25, genau auf der Piste 16/34
+    assert rt.wind_probs(eine, 16, 16, 160)[2] == 2
+    assert rt.wind_probs(c, 16, 16, 160)[2] == 0
 
 
 def test_zellen_und_modellstand_je_platz():

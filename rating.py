@@ -153,34 +153,55 @@ def vis_klasse(km, cfg):
 
 
 # ------------------------------------------------------------------ Wind
-def wind_probs(cfg, w, g, dirdeg, ens=None):
-    """(p_gruen, p_nicht_rot, text, stufe) fuer Wind/Boeen/Seitenwind.
-    ens = Liste von (w, g, dir) der Ensemble-Laeufe (optional)."""
+def wind_probs(cfg, w, g, dirdeg, ens=None, obs=None, ens_zaehlt=True):
+    """-> (p_gruen, p_nicht_rot, stufe, seitenwind, boeen, info) fuer den Wind, None ohne Modellwind.
+
+    Basis = Modell (ICON-D2/EU) und Beobachtung (METAR: gilt, wenn mindestens die Haelfte der Meldungen darueber liegt).
+    Grenzen je Kriterium (Seitenwind inkl. Boeen, Boeen gesamt, Boeenspanne): bis *_gut_kt gut, bis *_kt eingeschraenkt,
+    darueber nicht fliegbar; verglichen wird auf ganze Knoten wie angezeigt, es zaehlt der schlechteste Wert.
+
+    Ensemble ens = [(wind, boe, richtung)] je Lauf, nur Seitenwind und Boeen (die Spanne ist dort systematisch gross):
+    p_gelb / p_rot = Anteil der Laeufe ueber der Gut- bzw. Eingeschraenkt-Grenze beim unguenstigsten Kriterium.
+    ens_zaehlt (ab morgen): Stufe rot/gelb ab ensemble_anteil_status, Chance = Basis-Chance * (1 - abwertung_faktor * p_rot).
+    Sonst (heute) aendert das Ensemble nichts und steht nur als Hinweis ab hinweis_ab_anteil in info["text"]."""
     wc = cfg["platzrunde"]["wind"]
     rwys = [cfg["platz"]["rwy_kurs"]] + ([cfg["platz"]["rwy_kurs2"]] if cfg["platz"].get("rwy_kurs2") is not None else [])
 
     def lvl(w_, g_, d_):
         g_ = max(g_ if g_ is not None else w_, w_)
-        xw = g_ * min(abs(math.sin(math.radians((d_ or 0) - r))) for r in rwys)      # zwei Pisten: die guenstigere
-        red = xw > wc["seitenwind_kt"] or g_ > wc["boeen_kt"]
-        yel = xw > wc["gelb_anteil_seitenwind"] * wc["seitenwind_kt"] or g_ > wc["gelb_anteil_boeen"] * wc["boeen_kt"] or (g_ - w_) >= wc["boe_diff_gelb_kt"]
-        return 2 if red else 1 if yel else 0, xw, g_
+        d_ = d_ if isinstance(d_, (int, float)) else rwys[0] + 90                   # "VRB": als voller Seitenwind rechnen
+        xw = g_ * min(abs(math.sin(math.radians(d_ - r))) for r in rwys)            # zwei Pisten: die guenstigere
+        werte = {"seitenwind": round(xw), "boeen": round(g_), "spanne": round(g_ - w_)}
+        red = any(v > wc[f"{k}_kt"] for k, v in werte.items())
+        yel = any(v > wc[f"{k}_gut_kt"] for k, v in werte.items())
+        return 2 if red else 1 if yel else 0, xw, g_, werte
 
     if w is None:
         return None
-    l0, xw, g_ = lvl(w, g, dirdeg)
-    if ens:
-        ls = [lvl(*m)[0] for m in ens if m[0] is not None]
-        if len(ls) >= 10:
-            pg = sum(1 for x in ls if x == 0) / len(ls)
-            png = sum(1 for x in ls if x <= 1) / len(ls)
-            # deterministische Stufe darf die Wahrscheinlichkeit nicht verbessern
-            if l0 >= 1:
-                pg = min(pg, 0.5 if l0 == 1 else 0.2)
-            if l0 == 2:
-                png = min(png, 0.5)
-            return pg, png, l0, round(xw), round(g_)
-    return (1.0 if l0 == 0 else 0.0), (1.0 if l0 <= 1 else 0.0), l0, round(xw), round(g_)
+    l0, xw, g_, werte_modell = lvl(w, g, dirdeg)
+    # Beobachtung: Grenze gilt als ueberschritten, wenn mindestens die Haelfte der aktuellen Meldungen darueber liegt
+    meld = sorted(lvl(o["wspd"], o.get("wgst"), o.get("wdir"))[0] for o in obs or [] if isinstance(o.get("wspd"), (int, float)))
+    basis = max(l0, meld[len(meld) // 2] if meld else 0)
+    laeufe = [lvl(*m)[3] for m in ens or [] if m[0] is not None]
+    p_gelb = p_rot = None
+    ens_stufe, text = 0, None
+    if len(laeufe) >= 10:
+        def anteil(suffix):
+            return max(sum(1 for v in laeufe if v[k] > wc[k + suffix]) for k in ("seitenwind", "boeen")) / len(laeufe)
+        p_gelb, p_rot = anteil("_gut_kt"), anteil("_kt")
+        if ens_zaehlt:
+            ab = wc["ensemble_anteil_status"]
+            ens_stufe = 2 if p_rot >= ab else 1 if p_gelb >= ab else 0
+        p = p_rot if ens_stufe == 2 else p_gelb
+        if p >= wc["hinweis_ab_anteil"]:
+            text = f"ECMWF-Läufe: {int(round(100 * p))} % über Grenze"
+    stufe = max(basis, ens_stufe)
+    abwertung = 1 - wc["abwertung_faktor"] * p_rot if ens_zaehlt and p_rot is not None else 1.0
+    pg = (1.0 if stufe == 0 else 0.0) * abwertung
+    pn = (1.0 if basis <= 1 else 0.0) * abwertung
+    info = {"basis_stufe": basis, "ens_stufe": ens_stufe, "zaehlt": ens_zaehlt, "p_gelb": p_gelb, "p_rot": p_rot,
+            "pn_basis": 1.0 if basis <= 1 else 0.0, "spanne": werte_modell["spanne"], "text": text}
+    return pg, pn, stufe, round(xw), round(g_), info
 
 
 # ------------------------------------------------------------------ Stundenbewertung
@@ -214,8 +235,13 @@ def rate_hour(cfg, h):
                 r *= x
         return r
 
+    # Chance (Ausgabe): mit Ensemble-Abwertung. Status: Wind zaehlt nur ueber seine Stufe (siehe wind_probs).
     p_green = prod(pbg, pvg, pwg)
     p_nr = prod(pbn, pvn, pwn)
+    stufe_wind = wind[2] if wind else None
+    info = wind[5] if wind and len(wind) > 5 else None
+    s_green = prod(pbg, pvg, None if stufe_wind is None else float(stufe_wind == 0))
+    s_nr = prod(pbn, pvn, None if stufe_wind is None else float(stufe_wind <= 1))
 
     night = h["night"]
     unknown = []
@@ -245,8 +271,13 @@ def rate_hour(cfg, h):
          f"Basis eher {bk} ft AGL (p ≥ {int(y['basis_agl_ft'])} ft: {int(round(100 * (pbn or 0)))} %)")
     comp("sicht", pvg, pvn, "", f"Sicht eher {vk} km (p ≥ {g['sicht_km']:g} km: {int(round(100 * (pvg or 0)))} %)",
          f"Sicht eher {vk} km (p ≥ {y['sicht_km']:g} km: {int(round(100 * (pvn or 0)))} %)")
-    if wind:
-        comp("wind", pwg, pwn, "", f"Wind/Böen grenzwertig (Seitenwind {wind[3]} kt, Böen {wind[4]} kt)", f"Wind/Böen über Minimum (Seitenwind {wind[3]} kt, Böen {wind[4]} kt)")
+    basis_wind = info["basis_stufe"] if info else stufe_wind
+    if basis_wind:                                         # Modell/Beobachtung ueber der Grenze
+        kopf = "Wind/Böen über Minimum" if basis_wind == 2 else "Wind/Böen grenzwertig"
+        dazu = f", Böenspanne {info['spanne']} kt" if info and info["spanne"] > cfg["platzrunde"]["wind"]["spanne_gut_kt"] else ""
+        gruende.append({"art": "wind", "stufe": basis_wind, "text": f"{kopf} (Seitenwind {wind[3]} kt, Böen {wind[4]} kt{dazu})"})
+    if info and info["ens_stufe"]:                          # ab morgen: das Ensemble hebt die Stufe an
+        gruende.append({"art": "wind", "stufe": info["ens_stufe"], "text": info["text"]})
 
     # Stufe
     if night in ("dunkel", "tag_ausserhalb", "nachtflugverbot"):
@@ -254,9 +285,9 @@ def rate_hour(cfg, h):
         ntxt = "außerhalb BCMT–ECET (Nacht)" if night == "dunkel" else "Tag (NVFR erst ab ECET)" if night == "tag_ausserhalb" else "EDJA Nachtflugverbot (ab 23:00 Uhr)"
         gruende = [{"art": "nacht", "stufe": 3, "text": ntxt}]
     else:
-        if p_green >= st["p_gruen_min"] and not h.get("konflikt") and not h.get("blocker") and not unknown:
+        if s_green >= st["p_gruen_min"] and not h.get("konflikt") and not h.get("blocker") and not unknown:
             level = 0
-        elif p_nr >= st["p_nicht_rot_min"]:
+        elif s_nr >= st["p_nicht_rot_min"]:
             level = 1
         else:
             level = 2
@@ -276,9 +307,9 @@ def rate_hour(cfg, h):
         elif level == 0 and night == "teil":
             level = 1
         if level >= 1 and not gruende:
-            gruende.append({"art": "unsicher", "stufe": 1, "text": f"Wahrscheinlichkeit für „möglich“ nur {int(round(100 * p_green))} %"})
+            gruende.append({"art": "unsicher", "stufe": 1, "text": f"Wahrscheinlichkeit für „möglich“ nur {int(round(100 * s_green))} %"})
         if level == 2 and not any(x["stufe"] == 2 for x in gruende):
-            gruende.append({"art": "unsicher", "stufe": 2, "text": f"Wahrscheinlichkeit für „nicht rot“ nur {int(round(100 * p_nr))} %"})
+            gruende.append({"art": "unsicher", "stufe": 2, "text": f"Wahrscheinlichkeit für „nicht rot“ nur {int(round(100 * s_nr))} %"})
 
     # Sicherheit
     if level == 3:
@@ -287,13 +318,19 @@ def rate_hour(cfg, h):
     else:
         # Bei Gelb zaehlt die Sicherheit fuer "mindestens eingeschraenkt" (p_nr),
         # damit eine Chance auf Gruen (besser als Gelb) die Sicherheit nicht auf "unklar" drueckt.
-        p_claim = p_green if level == 0 else (1 - p_nr) if level == 2 else p_nr
+        p_claim = s_green if level == 0 else (1 - s_nr) if level == 2 else s_nr
         sich = _sicherheit(p_claim, lead, cfg, h.get("belegt_ok", False))
         if h.get("konflikt") or h.get("blocker") or unknown:
             sich = "unklar"
         if level == 0 and sich == "unklar":
             level = 1
             gruende.append({"art": "unsicher", "stufe": 1, "text": "Sicherheit unklar"})
+        # abgewertete Chance (Ensemble ab morgen) kann nur die Sicherheit auf "Tendenz" setzen, nicht die Stufe aendern
+        if level < 2 and _sicherheit(p_green if level == 0 else p_nr, lead, cfg, h.get("belegt_ok", False)) == "unklar":
+            sich = "unklar"
+
+    if night != "dunkel" and info and info["zaehlt"] and info["text"] and not info["ens_stufe"] and level < 3:
+        gruende.append({"art": "wind", "stufe": 0, "text": info["text"]})      # Anteil unter der Schwelle: nur nennen
 
     out = {
         "t": iso(h["t"]), "lead_h": lead, "level": level, "level_name": LEVEL_NAMES[level],
@@ -314,6 +351,12 @@ def rate_hour(cfg, h):
             out["sicht_km"] = round(qv * 2) / 2
     if wind:
         out["xw_kt"], out["boeen_kt"] = wind[3], wind[4]
+    if info and info["p_gelb"] is not None and level < 3:
+        # fuer die Anzeige (Tooltip) und das Kalibrierungs-Log
+        out["ens_p_gelb"], out["ens_p_rot"] = round(info["p_gelb"], 2), round(info["p_rot"], 2)
+        out["chance_basis"] = round(prod(pbn, pvn, info["pn_basis"]), 2)
+        if info["text"]:
+            out["ens_text"] = info["text"]
     if h.get("pp") is not None:
         out["niederschlag_pct"] = int(h["pp"])
     return out
