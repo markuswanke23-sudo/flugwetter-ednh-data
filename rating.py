@@ -245,12 +245,7 @@ def rate_hour(cfg, h):
          f"Basis eher {bk} ft AGL (p ≥ {int(y['basis_agl_ft'])} ft: {int(round(100 * (pbn or 0)))} %)")
     comp("sicht", pvg, pvn, "", f"Sicht eher {vk} km (p ≥ {g['sicht_km']:g} km: {int(round(100 * (pvg or 0)))} %)",
          f"Sicht eher {vk} km (p ≥ {y['sicht_km']:g} km: {int(round(100 * (pvn or 0)))} %)")
-    if wind and wind[2] == 0 and pwg < st["p_gruen_min"]:
-        # Modellwert selbst ist unter der Grenze: dann stammt die Einschraenkung aus den Ensemble-Laeufen, das auch so sagen
-        wc = cfg["platzrunde"]["wind"]
-        comp("wind", pwg, pwn, "", *[f"Wind/Böen unsicher: nur {int(round(100 * pwg))} % der Ensemble-Läufe (ECMWF) unter Böen {wc['gelb_anteil_boeen'] * wc['boeen_kt']:.0f} kt "
-                                     f"/ Seitenwind {wc['gelb_anteil_seitenwind'] * wc['seitenwind_kt']:.0f} kt; Modell: Böen {wind[4]} kt, Seitenwind {wind[3]} kt"] * 2)
-    elif wind:
+    if wind:
         comp("wind", pwg, pwn, "", f"Wind/Böen grenzwertig (Seitenwind {wind[3]} kt, Böen {wind[4]} kt)", f"Wind/Böen über Minimum (Seitenwind {wind[3]} kt, Böen {wind[4]} kt)")
 
     # Stufe
