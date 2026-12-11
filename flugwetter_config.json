@@ -147,6 +147,10 @@
     },
     "namen": { "ETHL": "Laupheim", "ETSN": "Neuburg", "ETSI": "Ingolstadt-Manching", "LSZH": "Zürich", "LSZR": "St. Gallen", "LSMD": "Dübendorf" }
   },
+  "notam": {
+    "_hinweis": "NOTAM-Hinweis im Flugfenster: raum_nm = Uebungsraum je Platz (EDNH: Airwork suedlich bis Hoehe Kempten, noerdlich bis zur A8), korridor_nm = Breite beiderseits der Strecke, bis_fl = nur NOTAMs, deren Untergrenze darunter liegt, max_radius_nm = groessere Gebiete (ganze FIR) werden nicht als Hinweis gezeigt.",
+    "raum_nm": { "EDNH": 25 }, "korridor_nm": 5, "bis_fl": 75, "max_radius_nm": 50
+  },
   "anzeige": {
     "_hinweis": "Anzeige 'Chance fliegbar' (Karte): Tendenz = erste gegen letzte Stunde des besten Fensters; Pfeil hoch/runter erst ab tendenz_schwelle_pp Prozentpunkten. Fliegbar-Schwelle fuer das Beste Fenster: stufen.p_nicht_rot_min.",
     "tendenz_schwelle_pp": 10,

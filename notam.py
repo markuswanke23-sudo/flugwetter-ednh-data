@@ -15,12 +15,15 @@ TOKEN_URL = "https://api.autorouter.aero/v1.0/oauth2/token"
 NOTAM_URL = "https://api.autorouter.aero/v1.0/notam"
 UA = "flugwetter-ednh/1.0"
 
-# Plaetze im Zielgebiet (EDNH + Oberpfaffenhofen bis Friedrichshafen, Aalen bis Alpenrand)
-AIRFIELDS = ("EDNH", "EDJA", "ETSL", "ETHA", "EDMA", "EDMO", "EDNY", "EDPA", "EDMN", "EDMK", "EDNL", "EDNT", "EDMJ", "EDNG", "EDNU")
-QUERY_ITEMAS = ("EDMM", "EDGG") + AIRFIELDS
+# Alle in der Karte waehlbaren Plaetze (pipeline/plaetze.json) und weitere im Umland
+AIRFIELDS = ("EDNH", "EDJA", "ETSL", "ETHA", "EDMA", "EDMO", "EDNY", "EDPA", "EDMN", "EDMK", "EDNL", "EDNT", "EDMJ", "EDNG", "EDNU",
+             "EDMT", "EDTM", "EDTD", "EDMQ", "EDTY", "EDDS", "EDDM", "LSZR", "LOWI", "LOWS", "ETHL")
+QUERY_ITEMAS = ("EDMM", "EDGG", "LOVV", "LSAS") + AIRFIELDS
+HORIZONT_H = 120          # so weit voraus, wie das Flugfenster reicht
+MAX_ITEMS = 150
 
-# Rechteck: Oberpfaffenhofen (11.28) bis Friedrichshafen (9.51), Aalen (48.78) bis Alpenrand (~47.35)
-BBOX = {"lat_min": 47.35, "lat_max": 48.90, "lon_min": 9.40, "lon_max": 11.45}
+# Rechteck um alle waehlbaren Plaetze: Donaueschingen bis Salzburg, Schwaebisch Hall bis Innsbruck
+BBOX = {"lat_min": 47.15, "lat_max": 49.25, "lon_min": 8.40, "lon_max": 13.10}
 
 # Reine IFR-Q-Codes (ILS/NDB/VOR/SID/STAR/IAP), fuer VFR uninteressant
 IFR_Q23 = {
@@ -204,6 +207,11 @@ def filter_vfr_notams(rows, now_ts):
                 pass
 
         kat, prio = _classify(q23, q45, txt)
+        lat, lon = _decode_coord(r.get("lat")), _decode_coord(r.get("lon"))
+        try:
+            radius_nm = float(r.get("radius")) if r.get("radius") is not None else None
+        except (TypeError, ValueError):
+            radius_nm = None
         seen.add(nid)
         out.append({
             "id": nid,
@@ -216,15 +224,28 @@ def filter_vfr_notams(rows, now_ts):
             "von": _iso_ts(start_ts),
             "bis": _iso_ts(end_ts),
             "hoehe": _alt_text(lo, hi),
+            "lat": None if lat is None else round(lat, 4),       # Mittelpunkt und Radius fuer Entfernung und Betroffenheit
+            "lon": None if lon is None else round(lon, 4),
+            "radius_nm": radius_nm,
+            "lo_fl": lo,
             "text": txt,
         })
+
+    def naehe(x):       # Entfernung von EDNH in Grad, nur fuer die Auswahl beim Kuerzen
+        if x["loc"] == "EDNH":
+            return 0.0
+        if x["lat"] is None or x["lon"] is None:
+            return 9.0
+        return math.hypot(x["lat"] - 48.01, (x["lon"] - 10.60) * math.cos(math.radians(48.0)))
 
     def sort_key(x):
         loc_rank = 0 if x["loc"] == "EDNH" else 1 if x["loc"] in af_set else 2
         return (0 if x["aktiv"] else 1, x["prio"], loc_rank, x["loc"], x["id"])
 
+    if len(out) > MAX_ITEMS:
+        out = sorted(out, key=lambda x: (naehe(x), x["prio"], x["id"]))[:MAX_ITEMS]
     out.sort(key=sort_key)
-    return out[:25]
+    return out
 
 
 def _get_token(user, password, timeout=20):
@@ -255,11 +276,11 @@ def _get_token(user, password, timeout=20):
     return tok
 
 
-def _fetch_rows(token, now_ts, horizon_h=24, timeout=25):
+def _fetch_rows(token, now_ts, horizon_h=HORIZONT_H, timeout=25):
     rows = []
     itemas = urllib.parse.quote(json.dumps(list(QUERY_ITEMAS), separators=(",", ":")))
     end_ts = int(now_ts + horizon_h * 3600)
-    for offset in range(0, 500, 100):
+    for offset in range(0, 1000, 100):
         url = f"{NOTAM_URL}?itemas={itemas}&startvalidity={int(now_ts)}&endvalidity={end_ts}&offset={offset}&limit=100"
         req = urllib.request.Request(
             url,
@@ -298,7 +319,7 @@ def fetch(cfg, now):
             "ok": True,
             "konfiguriert": True,
             "quelle": "Autorouter (Eurocontrol EAD)",
-            "gebiet": "Oberpfaffenhofen–Friedrichshafen / Aalen–Alpenrand (VFR bis FL100)",
+            "gebiet": "Donaueschingen–Salzburg / Schwäbisch Hall–Innsbruck (VFR bis FL100)",
             "stand": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
             "anzahl": len(items),
             "items": items,

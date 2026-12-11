@@ -1,5 +1,7 @@
 """Tests fuer den VFR-NOTAM-Filter (notam.py)."""
+import json
 from datetime import datetime, timezone
+from pathlib import Path
 
 import notam
 
@@ -45,3 +47,15 @@ def test_fetch_without_credentials_is_graceful(monkeypatch):
     monkeypatch.delenv("AUTOROUTER_PASS", raising=False)
     r = notam.fetch({}, datetime(2026, 12, 9, 10, 0, tzinfo=timezone.utc))
     assert r["ok"] is False and r["konfiguriert"] is False and r["items"] == []
+
+
+def test_lage_hoehe_und_alle_waehlbaren_plaetze():
+    """Karte braucht Mittelpunkt, Radius und Untergrenze; jeder waehlbare Platz wird abgefragt und liegt im Gebiet."""
+    now_ts = int(datetime(2026, 12, 9, 10, 0, tzinfo=timezone.utc).timestamp())
+    r = notam.filter_vfr_notams([{"id": "N1", "itema": "EDMM", "code23": "RT", "code45": "CA", "traffic": "V", "lower": 0, "upper": 60,
+                                  "lat": _scale(47.73), "lon": _scale(10.32), "radius": 5, "iteme": "ED-R ACTIVE"}], now_ts)
+    assert (round(r[0]["lat"], 2), round(r[0]["lon"], 2), r[0]["radius_nm"], r[0]["lo_fl"]) == (47.73, 10.32, 5.0, 0)
+    plaetze = json.loads((Path(notam.__file__).parent / "plaetze.json").read_text(encoding="utf-8"))
+    plaetze = plaetze.get("plaetze", plaetze) if isinstance(plaetze, dict) else plaetze
+    for p in plaetze:
+        assert p["icao"] in notam.QUERY_ITEMAS and notam._in_bbox(p["lat"], p["lon"]), p["icao"]
