@@ -87,3 +87,13 @@ def test_umland_nur_modellstunden_der_metar_stationen():
     assert [r[0][11:13] for r in u["ETHL"]] == ["09", "10", "12"]          # fehlende Modelldaten werden nicht als wolkenlos gezeigt
     assert next(p for p in PLACES if p["icao"] == "ETHL")["nur_modell"]
     assert sorted(plaetze.umland(CFG, orte, now, places=PLACES)) == ["EDDM", "EDNY", "ETHL"]   # Auswahlplaetze mit METAR zusaetzlich
+
+
+def test_streckenmitten_nur_fuer_weite_ziele_und_ohne_piste():
+    m = {x["ziel"]: x for x in plaetze.mitten(CFG, PLACES)}
+    assert "EDNL" in m and "EDDM" in m and "EDJA" not in m and "EDMK" not in m and "ETHL" not in m and "EDNH" not in m
+    assert all("rwy_kurs" not in x for x in m.values())
+    assert {x["icao"] for x in m.values()} <= {p["icao"] for p in plaetze.points(CFG, PLACES)}
+    c = plaetze.config_for(CFG, m["EDDM"], [])
+    assert plaetze.assess.rt.runways(c) == []
+    assert plaetze.assess.rt.wind_probs(c, 18, 24, 200)[3] == 0        # ohne Piste zaehlt kein Seitenwind

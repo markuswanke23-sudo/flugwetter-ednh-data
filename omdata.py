@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 from net import get_json, log
 
 OM_VARS = ("temperature_2m,dew_point_2m,relative_humidity_2m,wind_speed_10m,wind_gusts_10m,wind_direction_10m,cloud_cover_low,"
-           "shortwave_radiation,visibility,precipitation_probability,pressure_msl,freezing_level_height")
+           "shortwave_radiation,visibility,precipitation_probability,precipitation,weather_code,cape,pressure_msl,freezing_level_height")
 CAL_VARS = "temperature_2m,dew_point_2m,relative_humidity_2m,wind_speed_10m,cloud_cover_low,shortwave_radiation,visibility"
 
 

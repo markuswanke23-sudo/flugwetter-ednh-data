@@ -400,19 +400,20 @@ def build(ctx):
         # Modell zeigt tief/Nebel, lokale Evidenz sagt offen
         wind = None
         om = (ctx.get("om") or {}).get(k)
-        pp = None
         if om:
             # Beobachtung nur in der laufenden und naechsten Stunde; das Ensemble zaehlt erst ab morgen (heute nur Hinweis)
-            wind = rt.wind_probs(cfg, om.get("wind_speed_10m"), om.get("wind_gusts_10m"), om.get("wind_direction_10m"), (ctx.get("ens") or {}).get(k),
-                                 obs=[o for o in obs if o.get("in_filter")] if lead <= 1 else None, ens_zaehlt=day > now.astimezone(BERLIN).date())
-            pp = om.get("precipitation_probability")
-        h = {"t": t, "lead": lead, "base": bd, "vis": vd, "wind": wind, "pp": pp, "night": night, "konflikt": konflikt, "blocker": blockers,
-             "belegt_ok": lead <= 1 and n_agree >= 2 and not ev["widerspruch"], "quelle_base": qb, "quelle_vis": qv}
+            wind = {"w": om.get("wind_speed_10m"), "g": om.get("wind_gusts_10m"), "d": om.get("wind_direction_10m"), "ens": (ctx.get("ens") or {}).get(k),
+                    "obs": [o for o in obs if o.get("in_filter")] if lead <= 1 else None, "zaehlt": day > now.astimezone(BERLIN).date()}
+        nds = niederschlag_stunde(ctx.get("om") or {}, t)
+        if lead == 0:
+            wx = sorted({o["wx"] for o in obs if o.get("in_filter") and o.get("wx") and ml.TS_FZ_RE.search(o["wx"]) and o["ic"] == cfg["platz"]["icao"]}
+                        or {o["wx"] for o in obs if o.get("in_filter") and o.get("wx") and ml.TS_FZ_RE.search(o["wx"])})
+            if wx:
+                nds["ts"] = wx[0]
+        h = {"t": t, "lead": lead, "base": bd, "vis": vd, "wind_in": wind, "nds": nds, "night": night, "konflikt": konflikt, "blocker": blockers,
+             "belegt_ok": lead <= 1 and n_agree >= 2 and not ev["widerspruch"], "quelle_base": qb, "quelle_vis": qv,
+             "os": obs_level, "og": ev["vis_gate"] and ev["base_gate"], "kr": can_raise}
         out = rt.rate_hour(cfg, h)
-        if out["sicherheit"] == "belegt" and obs_level is not None and out["level"] != obs_level and not (ev["vis_gate"] and ev["base_gate"]):
-            out["sicherheit"] = "wahrscheinlich"
-        if out["level"] == 0 and lead <= 1 and can_raise:
-            out["sicherheit"] = "wahrscheinlich" if out["sicherheit"] == "belegt" else out["sicherheit"]
         if rc:
             out["_ring_text"] = rc["text"]
         out["deckel_basis_ft"] = None if cb is None else int(round(cb))
@@ -458,7 +459,8 @@ def build(ctx):
         h.pop("_t", None)
         h.pop("_ring_text", None)
     bw = {d.isoformat(): [iso(v[0]), iso(v[1])] if v else None for d, v in w_by_day.items()}
-    return {"stunden": hours, "jetzt": jetzt, "tage": wins, "vergleich": vergleich, "bcmt_ecet": bw,
+    jetzt.pop("e", None)
+    return {"stunden": hours, "rwy": rt.runways(cfg), "jetzt": jetzt, "tage": wins, "vergleich": vergleich, "bcmt_ecet": bw,
             "ensemble": {"ok": bool(ctx.get("ens"))}, "obs_stufe": obs_level, "aufloesung": {"punkte": pts, "schnell": fast, "gruende": why_diss},
             "deckel": {"basis_ft": None if cap_b0 is None else round(cap_b0), "sicht_km": None if cap_v0 is None else round(cap_v0, 1),
                        "basis_aufgehoben": ev["base_gate"], "sicht_aufgehoben": ev["vis_gate"], "angehoben": bool(can_raise)}}
@@ -467,6 +469,19 @@ def build(ctx):
 def _night(t, win):
     from fwutil import night_state
     return night_state(t, None, win)
+
+
+def niederschlag_stunde(om, t):
+    """Niederschlag, Wettercode und CAPE der Stunde ab t. Open-Meteo gibt Menge und Wahrscheinlichkeit fuer die vorangegangene Stunde an,
+    Wettercode und CAPE als Augenblickswert: es zaehlt der unguenstigere Wert von Stundenanfang und Stundenende."""
+    werte = [om.get(iso(t)) or {}, om.get(iso(t + timedelta(hours=1))) or {}]
+    out = {}
+    for name, key in (("pp", "precipitation_probability"), ("mm", "precipitation"), ("wc", "weather_code"), ("cape", "cape")):
+        v = [x[key] for x in werte if x.get(key) is not None]
+        if v:
+            gewitter = [c for c in v if 95 <= c <= 99] if name == "wc" else []
+            out[name] = max(gewitter or v)
+    return out
 
 
 def nvfr_state(t, win, close_hour=23):
@@ -508,4 +523,4 @@ def build_mode(ctx, mode_key):
     elif ctx.get("obs") is not None:
         ctx_m["agg"] = ml.aggregate(ctx["obs"], cfg_m)
     res = build(ctx_m)
-    return {"jetzt": res["jetzt"], "stunden": res["stunden"], "tage": res["tage"], "deckel": res["deckel"]}
+    return {"jetzt": res["jetzt"], "stunden": res["stunden"], "tage": res["tage"], "deckel": res["deckel"], "rwy": res["rwy"]}

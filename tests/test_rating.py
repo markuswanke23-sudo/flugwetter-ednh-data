@@ -1,8 +1,9 @@
 from datetime import datetime, timedelta, timezone
 
+import assess
 import pytest
 import rating as rt
-from fixtures import CFG, CAL_EDGES
+from fixtures import CFG, CAL_EDGES, NOW
 from fwutil import floor_hour
 
 
@@ -136,7 +137,7 @@ def test_ensemble_40_prozent_rot_senkt_nur_die_chance():
     r = _stunde(w)
     assert r["level"] == 0 and r["p_nicht_rot"] == pytest.approx(0.6) and r["chance_basis"] == 1.0
     assert (r["ens_p_gelb"], r["ens_p_rot"]) == (0.4, 0.4)
-    hinweis = next(g for g in r["grund"] if g["art"] == "wind")
+    hinweis = next(g for g in r["grund"] if g["art"] == "ens")
     assert hinweis["stufe"] == 0 and hinweis["text"] == "ECMWF-Läufe: 40 % über Grenze"
 
 
@@ -222,3 +223,57 @@ def test_rot_deckelt_die_chance_aus_jeder_quelle():
     gelb = _stunde(rt.wind_probs(CFG, 12, 22, 263))                         # eingeschraenkt: kein Deckel
     assert gelb["level"] == 1 and gelb["p_nicht_rot"] == 1.0
 
+
+
+# ---------------------------------------------------------------- Niederschlag und Gewitter in der Vorhersage
+def _nds(**werte):
+    base = rt.Dist.point(5000, CFG["klassen"]["basis_ft"])
+    sicht = rt.Dist.point(9.5, CFG["klassen"]["sicht_km"])
+    return rt.rate_hour(CFG, {"t": NOW, "lead": 6, "base": base, "vis": sicht, "wind": rt.wind_probs(CFG, 5, 8, 263), "night": "tag",
+                              "nds": werte, "konflikt": [], "blocker": [], "belegt_ok": False})
+
+
+@pytest.mark.parametrize("pp, level", [(0, 0), (20, 0), (21, 1), (30, 1), (60, 1), (61, 2), (90, 2)])
+def test_niederschlagswahrscheinlichkeit_in_drei_stufen(pp, level):
+    r = _nds(pp=pp, mm=0.0, wc=3, cape=0)
+    assert r["level"] == level
+    if level:
+        assert r["grund"][0]["art"] == "regen" and r["grund"][0]["text"] == f"Niederschlag {pp} %"
+
+
+def test_schauertag_30_prozent_ist_eingeschraenkt_und_nennt_den_niederschlag():
+    r = _nds(pp=30, mm=0.2, wc=80, cape=150)
+    assert (r["level"], r["grund"][0]["text"]) == (1, "Niederschlag 30 %")
+    assert r["p_gruen"] == 0.0 and r["p_nicht_rot"] == 1.0 and r["niederschlag_pct"] == 30
+
+
+def test_menge_ab_1_mm_ist_rot_auch_bei_kleiner_wahrscheinlichkeit():
+    r = _nds(pp=10, mm=1.0, wc=61, cape=0)
+    assert r["level"] == 2 and r["grund"][0]["text"] == "Niederschlag 1,0 mm/h"
+    assert r["p_nicht_rot"] == 0.0
+
+
+def test_gewitter_ueber_wettercode_oder_cape_mit_niederschlag():
+    for werte in (dict(wc=95), dict(wc=99, pp=0), dict(cape=500, pp=30), dict(ts="TSRA")):
+        r = _nds(**werte)
+        assert r["level"] == 2 and r["grund"][0]["art"] == "gewitter", werte
+    assert _nds(cape=1500, pp=20)["level"] == 0                       # CAPE ohne Niederschlagsneigung: kein Signal
+    assert _nds(cape=499, pp=30)["level"] == 1
+
+
+def test_begrenzendes_kriterium_steht_vorn():
+    base = rt.Dist.point(1200, CFG["klassen"]["basis_ft"])            # nur eingeschraenkt
+    r = rt.rate_hour(CFG, {"t": NOW, "lead": 6, "base": base, "vis": rt.Dist.point(9.5, CFG["klassen"]["sicht_km"]),
+                           "wind": rt.wind_probs(CFG, 5, 8, 263), "night": "tag", "nds": {"pp": 80}})
+    assert r["level"] == 2 and [g["art"] for g in r["grund"]] == ["regen", "basis"]
+
+
+def test_stundenwerte_fuer_niederschlag_nehmen_den_unguenstigeren_rand():
+    om = {"2026-12-12T10:00Z": {"precipitation_probability": 10, "precipitation": 0.0, "weather_code": 3, "cape": 20},
+          "2026-12-12T11:00Z": {"precipitation_probability": 40, "precipitation": 1.4, "weather_code": 80, "cape": 10}}
+    t = datetime(2026, 12, 12, 10, tzinfo=timezone.utc)
+    assert assess.niederschlag_stunde(om, t) == {"pp": 40, "mm": 1.4, "wc": 80, "cape": 20}
+    om["2026-12-12T10:00Z"]["weather_code"] = 95                        # Gewitter geht vor, auch wenn der andere Code groesser waere
+    om["2026-12-12T11:00Z"]["weather_code"] = 100
+    assert assess.niederschlag_stunde(om, t)["wc"] == 95
+    assert assess.niederschlag_stunde({}, t) == {}

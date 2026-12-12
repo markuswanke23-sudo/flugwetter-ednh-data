@@ -12,6 +12,7 @@ from fwutil import haversine_km
 FOG_RE = re.compile(r"(^|\s)[-+]?(BR|FG|BCFG|MIFG|PRFG|FZFG|VCFG)(\s|$)")
 PRECIP_RE = re.compile(r"(^|\s)[-+]?(RA|SN|DZ|SG|PL|GR|GS|SH|TS|FZRA|FZDZ|UP)")
 TS_RE = re.compile(r"(^|\s)[-+]?(VC)?TS")
+TS_FZ_RE = re.compile(r"(^|\s)[-+]?(VC)?(TS|FZRA|FZDZ)")          # Gewitter / gefrierender Niederschlag am Boden
 CEIL_COVER = ("BKN", "OVC", "OVX", "VV")
 # Automatische Meldung ohne Wolkenangabe ("//////", "BKN///", "VV///", "///015"): Basis unbekannt, nicht wolkenlos
 WOLKEN_UNBEKANNT_RE = re.compile(r"(?<=\s)(//////|(BKN|OVC|VV)///|///\d{3})(CB|TCU|///)?(?=\s|=|$)")

@@ -42,3 +42,4 @@ Logs: `npx wrangler tail`.
 gh run list --workflow update.yml --limit 20          # Spalte "event": schedule = GitHub-Cron, workflow_dispatch = Worker/manuell
 ```
 Das Token steht nie im Repo, nur als Worker-Secret.
+Ablaufdatum, Erneuerung und Alternativen (GitHub App) stehen im Hauptprojekt unter `docs/betrieb.md`.

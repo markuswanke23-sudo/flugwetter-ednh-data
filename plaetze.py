@@ -6,6 +6,7 @@ nur fuer EDNH. Die Dateien werden vom Workflow ohne Versionsgeschichte veroeffen
 """
 import copy
 import json
+import math
 import os
 import time
 from datetime import datetime, timedelta, timezone
@@ -27,6 +28,7 @@ CACHE_FILE = "plaetze_cache.json"
 ENS_TTL_H = 6               # das ECMWF-Ensemble kommt nur alle 6 h neu (schont das Open-Meteo-Kontingent)
 ENS_CHUNK = 6
 BUDGET_MIN = 30             # nach dieser Laufzeit keine weiteren Plaetze mehr (Workflow-Schritt: 35 min)
+MITTE_AB_NM = 25            # ab dieser Entfernung wird auch die Streckenmitte bewertet (wie die Karte: _routeGeo)
 
 
 def load(path=None):
@@ -39,9 +41,23 @@ def load(path=None):
         return []
 
 
+def entfernung_nm(a, b):
+    r = math.pi / 180
+    x = math.sin((b["lat"] - a["lat"]) * r / 2) ** 2 + math.cos(a["lat"] * r) * math.cos(b["lat"] * r) * math.sin((b["lon"] - a["lon"]) * r / 2) ** 2
+    return 3440.065 * 2 * math.atan2(math.sqrt(x), math.sqrt(1 - x))
+
+
+def mitten(cfg, places):
+    """Streckenmitten zu weiter entfernten Zielen als eigene Rechenpunkte (ohne Piste, ohne eigene Datei)."""
+    start = cfg["platz"]
+    return [{"icao": "M_" + p["icao"], "ziel": p["icao"], "name": "Streckenmitte " + p["icao"], "lat": round((start["lat"] + p["lat"]) / 2, 3),
+             "lon": round((start["lon"] + p["lon"]) / 2, 3), "elev_m": round((start["elev_m"] + p["elev_m"]) / 2)}
+            for p in places if p["icao"] != start["icao"] and not p.get("nur_modell") and round(entfernung_nm(start, p)) >= MITTE_AB_NM]
+
+
 def points(cfg, places):
-    """Plaetze mit eigenen Gitterzellen (alle ausser dem Hauptplatz)."""
-    return [p for p in places if p["icao"] != cfg["platz"]["icao"]]
+    """Rechenpunkte mit eigenen Gitterzellen: alle Plaetze ausser dem Hauptplatz, dazu die Streckenmitten."""
+    return [p for p in places if p["icao"] != cfg["platz"]["icao"]] + mitten(cfg, places)
 
 
 def station_pool(cfg, places):
@@ -198,6 +214,22 @@ def document(ctx, bew, now, t0, t0e, hours_legacy, sicht_legacy, compact):
             "bewertung": {"version": 2, "erzeugt": iso(now), **bew}}
 
 
+def mittelpunkt(ctx_main, cfg, m, pool, d2, eu, t0, t0e, alter_h, metars, om, cal, omc, compact):
+    """Bewertung der Streckenmitte fuer VFR und NVFR, ohne Ensemble (schont das Kontingent) -> {modus: {stunden, rwy}}"""
+    cfg_m = config_for(cfg, m, pool)
+    _, model = _model(d2, eu, t0, t0e, m["icao"], alter_h)
+    ctx, _ = build_place(ctx_main, cfg_m, m, model, metars, om, {}, cal, omc)
+    out = {}
+    for mode, bew in (("vfr", assess.build(ctx)), ("nvfr", assess.build_mode(ctx, "nvfr"))):
+        if not bew:
+            continue
+        stunden = compact(bew["stunden"])
+        if ctx.get("verlauf") is not None:
+            trend_log.anwenden(ctx["verlauf"], f"{m['icao']}:{mode}", stunden, ctx_main["now"])
+        out[mode] = {"stunden": stunden, "rwy": bew["rwy"]}
+    return out
+
+
 def umland(cfg, orte, now, stunden=15, places=()):
     """Modellwerte je METAR-Station (auch Auswahlplaetze mit METAR, die im Umkreis erscheinen koennen) fuer die Vorschau der Karte: {icao: [[stunde, basis_ft ueber Grund (9999 = keine), sicht_km]]}."""
     ab, bis = iso(now.replace(minute=0, second=0, microsecond=0)), iso(now + timedelta(hours=stunden))
@@ -228,9 +260,10 @@ def run(cfg, places, ctx_main, d2, eu, t0, t0e, out_dir, legacy_fields, compact,
             tafs[t.get("icaoId")] = t
     except Exception as e:  # noqa: BLE001
         log("METAR/TAF der Plaetze fehlgeschlagen:", e)
-    om = fetch_hourly(pts)                    # ohne Wind keine Bewertung: Fehler bricht hier ab (Karte schaetzt dann selbst)
+    om = fetch_hourly(pts)                    # ohne Wind keine Bewertung: Fehler bricht hier ab (Karte zeigt dann keine)
     omc = fetch_calvars(pts)
-    ens = fetch_ensemble(pts, out_dir, now, cfg["platzrunde"]["wind"]["ensemble_max_alter_h"])
+    mitte_zu = {m["ziel"]: m for m in mitten(cfg, places)}
+    ens = fetch_ensemble([p for p in pts if "ziel" not in p], out_dir, now, cfg["platzrunde"]["wind"]["ensemble_max_alter_h"])
     main = {**ctx_main, "taf": {**tafs, **(ctx_main.get("taf") or {})}}
     out = {}
     for p in places:
@@ -258,6 +291,12 @@ def run(cfg, places, ctx_main, d2, eu, t0, t0e, out_dir, legacy_fields, compact,
                 ctx, vis_full = build_place(main, cfg_p, p, model, metars, om[ic], ens.get(ic) or {}, cal, omc[ic])
                 bew = assess.build(ctx)
                 hours, sicht = legacy_fields({"model": d2_pts}, eu, t0, t0e, bew, vis_full, model["base"])
+                m = mitte_zu.get(ic)
+                if m:
+                    try:
+                        bew["mitte"] = mittelpunkt(main, cfg, m, pool, d2, eu, t0, t0e, alter_h, metars, om[m["icao"]], cal, omc[m["icao"]], compact)
+                    except Exception as e:  # noqa: BLE001
+                        log(f"Streckenmitte {ic} fehlgeschlagen:", repr(e))
             doc = document(ctx, bew, now, t0, t0e, hours, sicht, compact)
             _jsave(os.path.join(target, ic + ".json"), doc)
             out[ic] = doc

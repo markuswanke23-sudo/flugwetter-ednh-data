@@ -61,7 +61,11 @@ class Dist:
             else:
                 frac = (b - x) / (b - a)
             tot += pi * frac
-        tot += sum(m for v, m in self.atoms if v >= x)
+        atome = 0.0
+        for v, m in self.atoms:                 # einfache Summe statt sum(): gleiche Rundung wie im Browser (regeln.js)
+            if v >= x:
+                atome += m
+        tot += atome
         return min(1.0, max(0.0, tot))
 
     def cap(self, c):
@@ -153,6 +157,40 @@ def vis_klasse(km, cfg):
 
 
 # ------------------------------------------------------------------ Wind
+def runways(cfg):
+    return [r for r in (cfg["platz"].get("rwy_kurs"), cfg["platz"].get("rwy_kurs2")) if r is not None]
+
+
+def _wind_stufe(cfg, w, g, d):
+    """-> (stufe, seitenwind, boeen, werte) eines Winds. Ohne Piste (Streckenmitte) zaehlt kein Seitenwind."""
+    wc, rwys = cfg["platzrunde"]["wind"], runways(cfg)
+    g = max(g if g is not None else w, w)
+    xw = 0.0
+    if rwys:
+        d = d if isinstance(d, (int, float)) else rwys[0] + 90                      # "VRB": als voller Seitenwind rechnen
+        xw = g * min(abs(math.sin(math.radians(d - r))) for r in rwys)              # zwei Pisten: die guenstigere
+    werte = {"seitenwind": round(xw), "boeen": round(g), "spanne": round(g - w)}
+    red = any(v > wc[f"{k}_kt"] for k, v in werte.items())
+    yel = any(v > wc[f"{k}_gut_kt"] for k, v in werte.items())
+    return 2 if red else 1 if yel else 0, xw, g, werte
+
+
+def ens_stat(cfg, ens):
+    """Ensemble-Laeufe [(wind, boe, richtung)] -> Haeufigkeiten {"n", "x": [[kt Seitenwind, Anzahl]], "g": [[kt Boeen, Anzahl]]}.
+    Damit laesst sich der Anteil ueber jeder Grenze auch im Browser (eigene Minima) exakt nachrechnen."""
+    if isinstance(ens, dict) or ens is None:
+        return ens
+    laeufe = [_wind_stufe(cfg, *m)[3] for m in ens if m[0] is not None]
+    if not laeufe:
+        return None
+    def hist(k):
+        h = {}
+        for v in laeufe:
+            h[v[k]] = h.get(v[k], 0) + 1
+        return [[kt, h[kt]] for kt in sorted(h)]
+    return {"n": len(laeufe), "x": hist("seitenwind"), "g": hist("boeen")}
+
+
 def wind_probs(cfg, w, g, dirdeg, ens=None, obs=None, ens_zaehlt=True):
     """-> (p_gruen, p_nicht_rot, stufe, seitenwind, boeen, info) fuer den Wind, None ohne Modellwind.
 
@@ -160,34 +198,23 @@ def wind_probs(cfg, w, g, dirdeg, ens=None, obs=None, ens_zaehlt=True):
     Grenzen je Kriterium (Seitenwind inkl. Boeen, Boeen gesamt, Boeenspanne): bis *_gut_kt gut, bis *_kt eingeschraenkt,
     darueber nicht fliegbar; verglichen wird auf ganze Knoten wie angezeigt, es zaehlt der schlechteste Wert.
 
-    Ensemble ens = [(wind, boe, richtung)] je Lauf, nur Seitenwind und Boeen (die Spanne ist dort systematisch gross):
+    Ensemble ens = [(wind, boe, richtung)] je Lauf oder ens_stat(), nur Seitenwind und Boeen (die Spanne ist dort systematisch gross):
     p_gelb / p_rot = Anteil der Laeufe ueber der Gut- bzw. Eingeschraenkt-Grenze beim unguenstigsten Kriterium.
     ens_zaehlt (ab morgen): Stufe rot/gelb ab ensemble_anteil_status, Chance = Basis-Chance * (1 - abwertung_faktor * p_rot).
     Sonst (heute) aendert das Ensemble nichts und steht nur als Hinweis ab hinweis_ab_anteil in info["text"]."""
     wc = cfg["platzrunde"]["wind"]
-    rwys = [cfg["platz"]["rwy_kurs"]] + ([cfg["platz"]["rwy_kurs2"]] if cfg["platz"].get("rwy_kurs2") is not None else [])
-
-    def lvl(w_, g_, d_):
-        g_ = max(g_ if g_ is not None else w_, w_)
-        d_ = d_ if isinstance(d_, (int, float)) else rwys[0] + 90                   # "VRB": als voller Seitenwind rechnen
-        xw = g_ * min(abs(math.sin(math.radians(d_ - r))) for r in rwys)            # zwei Pisten: die guenstigere
-        werte = {"seitenwind": round(xw), "boeen": round(g_), "spanne": round(g_ - w_)}
-        red = any(v > wc[f"{k}_kt"] for k, v in werte.items())
-        yel = any(v > wc[f"{k}_gut_kt"] for k, v in werte.items())
-        return 2 if red else 1 if yel else 0, xw, g_, werte
-
     if w is None:
         return None
-    l0, xw, g_, werte_modell = lvl(w, g, dirdeg)
+    l0, xw, g_, werte_modell = _wind_stufe(cfg, w, g, dirdeg)
     # Beobachtung: Grenze gilt als ueberschritten, wenn mindestens die Haelfte der aktuellen Meldungen darueber liegt
-    meld = sorted(lvl(o["wspd"], o.get("wgst"), o.get("wdir"))[0] for o in obs or [] if isinstance(o.get("wspd"), (int, float)))
+    meld = sorted(_wind_stufe(cfg, o["wspd"], o.get("wgst"), o.get("wdir"))[0] for o in obs or [] if isinstance(o.get("wspd"), (int, float)))
     basis = max(l0, meld[len(meld) // 2] if meld else 0)
-    laeufe = [lvl(*m)[3] for m in ens or [] if m[0] is not None]
+    st = ens_stat(cfg, ens)
     p_gelb = p_rot = None
     ens_stufe, text = 0, None
-    if len(laeufe) >= 10:
+    if st and st["n"] >= 10:
         def anteil(suffix):
-            return max(sum(1 for v in laeufe if v[k] > wc[k + suffix]) for k in ("seitenwind", "boeen")) / len(laeufe)
+            return max(sum(n for kt, n in st[h] if kt > wc[k + suffix]) for k, h in (("seitenwind", "x"), ("boeen", "g"))) / st["n"]
         p_gelb, p_rot = anteil("_gut_kt"), anteil("_kt")
         if ens_zaehlt:
             ab = wc["ensemble_anteil_status"]
@@ -204,24 +231,114 @@ def wind_probs(cfg, w, g, dirdeg, ens=None, obs=None, ens_zaehlt=True):
     return pg, pn, stufe, round(xw), round(g_), info
 
 
+# ------------------------------------------------------------------ Niederschlag und Gewitter
+def niederschlag(cfg, r):
+    """Modellgroessen einer Stunde -> (stufe 0/1/2, [Begruendungen der hoechsten Stufe]).
+    r = {"pp": Wahrscheinlichkeit %, "mm": Menge mm/h, "wc": Wettercode (WMO), "cape": J/kg, "ts": METAR-Wettergruppe mit TS/FZ}.
+    Fehlende Werte bleiben unbewertet."""
+    n = cfg["platzrunde"]["niederschlag"]
+    pp, mm, wc, cape, ts = (r or {}).get("pp"), (r or {}).get("mm"), (r or {}).get("wc"), (r or {}).get("cape"), (r or {}).get("ts")
+    g = []
+    if ts:
+        g.append((2, "gewitter", f"Gewitter/gefrierender Niederschlag (METAR {ts})"))
+    if wc is not None and n["gewitter_wettercode_ab"] <= wc <= n["gewitter_wettercode_bis"]:
+        g.append((2, "gewitter", f"Gewitter in der Vorhersage (Wettercode {int(wc)})"))
+    elif cape is not None and pp is not None and cape >= n["gewitter_cape_ab_jkg"] and pp >= n["gewitter_cape_ab_pct"]:
+        g.append((2, "gewitter", f"Gewittergefahr (CAPE {int(round(cape))} J/kg, Niederschlag {int(round(pp))} %)"))
+    if mm is not None and mm >= n["rot_ab_mm_h"]:
+        g.append((2, "regen", f"Niederschlag {mm:.1f} mm/h".replace(".", ",")))
+    if pp is not None and pp > n["gut_bis_pct"]:
+        g.append((2 if pp > n["eingeschraenkt_bis_pct"] else 1, "regen", f"Niederschlag {int(round(pp))} %"))
+    stufe = max((x[0] for x in g), default=0)
+    return stufe, [{"art": a, "stufe": s, "text": t} for s, a, t in g if s == stufe]
+
+
+# ------------------------------------------------------------------ Eingaben einer Stunde (auch fuer den Browser)
+def _pack_dist(d):
+    if d is None:
+        return None
+    out = {"p": [round(x, 6) for x in d.p]}
+    if d.atoms:
+        out["a"] = [[round(v, 4), round(m, 6)] for v, m in d.atoms]
+    return out
+
+
+def _unpack_dist(x, edges):
+    return None if x is None else Dist(edges, x["p"], [tuple(a) for a in x.get("a", [])])
+
+
+def eingaben(cfg, h):
+    """Alles, was die Stufe einer Stunde bestimmt, als JSON. Pipeline und Browser (public/regeln.js) rechnen aus genau diesen Werten."""
+    w = h.get("wind_in")
+    wind = None
+    if w and w.get("w") is not None:
+        wind = {"m": [w["w"], w.get("g"), w.get("d")], "z": bool(w.get("zaehlt", True))}
+        if w.get("obs"):
+            wind["o"] = [[o.get("wspd"), o.get("wgst"), o.get("wdir")] for o in w["obs"] if isinstance(o.get("wspd"), (int, float))]
+        ens = ens_stat(cfg, w.get("ens"))
+        if ens:
+            wind["e"] = ens
+    nds = h.get("nds") or ({"pp": h["pp"]} if h.get("pp") is not None else {})
+    e = {"l": h["lead"], "n": h["night"], "b": _pack_dist(h.get("base")), "v": _pack_dist(h.get("vis")), "w": wind,
+         "r": {k: v for k, v in nds.items() if v is not None}}
+    for key, name in (("konflikt", "k"), ("blocker", "s")):
+        if h.get(key):
+            e[name] = list(h[key])
+    if h.get("belegt_ok"):
+        e["ok"] = True
+    if h.get("os") is not None:
+        e["os"] = h["os"]
+    for key in ("og", "kr"):
+        if h.get(key):
+            e[key] = True
+    return e
+
+
 # ------------------------------------------------------------------ Stundenbewertung
+ART_RANG = {a: i for i, a in enumerate(("nacht", "gewitter", "basis", "sicht", "wind", "regen", "ens", "konflikt", "quelle", "daten", "unsicher"))}
+
+
 def _sicherheit(p_claim, lead, cfg, belegt_ok):
     st = cfg["stufen"]
     if p_claim >= st["p_belegt_min"] and lead <= 1 and belegt_ok:
         return "belegt"
-    if p_claim >= 0.65:
+    if p_claim >= st.get("p_wahrscheinlich_min", 0.65):
         return "wahrscheinlich"
     return "unklar"
 
 
 def rate_hour(cfg, h):
-    """h: {'t', 'lead', 'base': Dist|None, 'vis': Dist|None, 'wind': (pg,png,lvl,xw,g)|None, 'pp', 'night',
-           'konflikt': [str], 'blocker': [str], 'belegt_ok': bool, 'quelle_base', 'quelle_vis'} -> Bewertung"""
+    """h: {'t', 'lead', 'base': Dist|None, 'vis': Dist|None, 'wind_in': {w,g,d,obs,ens,zaehlt}, 'nds': {pp,mm,wc,cape,ts}, 'night',
+           'konflikt': [str], 'blocker': [str], 'belegt_ok': bool, 'os': Beobachtungsstufe, 'og': lokal belegt, 'kr': angehoben,
+           'quelle_base', 'quelle_vis'} -> Bewertung. Die Ausgabe traegt unter 'e' die Eingaben (siehe eingaben())."""
+    e = eingaben(cfg, h)
+    fertig = h.get("wind") if "wind_in" not in h else None          # Tests: fertiges wind_probs()-Ergebnis
+    out = bewerten(cfg, e, fertig)
+    out = {"t": iso(h["t"]), **out, "quelle_basis": h.get("quelle_base"), "quelle_sicht": h.get("quelle_vis")}
+    wind = e.get("w")
+    if wind and wind.get("z") and wind.get("e") and out["level"] < 3:
+        # fuer den Tendenzpfeil: dieselbe Stunde ohne Ensemble (sonst wechselt die Stufe allein durch den Tageswechsel)
+        o = bewerten(cfg, {**e, "w": {**wind, "z": False}})
+        if (o["level"], o["p_gruen"], o["p_nicht_rot"]) != (out["level"], out["p_gruen"], out["p_nicht_rot"]):
+            out["oe"] = [o["level"], o["p_gruen"], o["p_nicht_rot"]]
+    if out["level"] < 3:
+        out["e"] = e
+    return out
+
+
+def bewerten(cfg, e, wind_fertig=None):
+    """Eine Stunde aus ihren Eingaben bewerten (1:1 gespiegelt in flugwetter-app/public/regeln.js; Paritaetstest tests/paritaet.test.mjs)."""
+    kl = cfg["klassen"]
+    base, vis = _unpack_dist(e.get("b"), kl["basis_ft"]), _unpack_dist(e.get("v"), kl["sicht_km"])
+    w = e.get("w")
+    wind = wind_fertig
+    if w:
+        wind = wind_probs(cfg, *w["m"], w.get("e"), obs=[{"wspd": o[0], "wgst": o[1], "wdir": o[2]} for o in w.get("o", [])], ens_zaehlt=w["z"])
+    h = {"lead": e["l"], "night": e["n"], "konflikt": e.get("k") or [], "blocker": e.get("s") or [], "belegt_ok": e.get("ok", False)}
     g, y = cfg["platzrunde"]["gruen"], cfg["platzrunde"]["gelb"]
     st = cfg["stufen"]
     lead = h["lead"]
     gruende, notes = [], []
-    base, vis, wind = h.get("base"), h.get("vis"), h.get("wind")
     pbg = base.p_ge(g["basis_agl_ft"]) if base else None
     pbn = base.p_ge(y["basis_agl_ft"]) if base else None
     pvg = vis.p_ge(g["sicht_km"]) if vis else None
@@ -240,8 +357,10 @@ def rate_hour(cfg, h):
     p_nr = prod(pbn, pvn, pwn)
     stufe_wind = wind[2] if wind else None
     info = wind[5] if wind and len(wind) > 5 else None
-    s_green = prod(pbg, pvg, None if stufe_wind is None else float(stufe_wind == 0))
-    s_nr = prod(pbn, pvn, None if stufe_wind is None else float(stufe_wind <= 1))
+    stufe_nds, gruende_nds = niederschlag(cfg, e.get("r"))
+    p_green, p_nr = p_green * (stufe_nds == 0), p_nr * (stufe_nds <= 1)
+    s_green = prod(pbg, pvg, None if stufe_wind is None else float(stufe_wind == 0), float(stufe_nds == 0))
+    s_nr = prod(pbn, pvn, None if stufe_wind is None else float(stufe_wind <= 1), float(stufe_nds <= 1))
 
     night = h["night"]
     unknown = []
@@ -277,7 +396,7 @@ def rate_hour(cfg, h):
         dazu = f", Böenspanne {info['spanne']} kt" if info and info["spanne"] > cfg["platzrunde"]["wind"]["spanne_gut_kt"] else ""
         gruende.append({"art": "wind", "stufe": basis_wind, "text": f"{kopf} (Seitenwind {wind[3]} kt, Böen {wind[4]} kt{dazu})"})
     if info and info["ens_stufe"]:                          # ab morgen: das Ensemble hebt die Stufe an
-        gruende.append({"art": "wind", "stufe": info["ens_stufe"], "text": info["text"]})
+        gruende.append({"art": "ens", "stufe": info["ens_stufe"], "text": info["text"]})
 
     # Stufe
     if night in ("dunkel", "tag_ausserhalb", "nachtflugverbot"):
@@ -299,9 +418,7 @@ def rate_hour(cfg, h):
             gruende.append({"art": "konflikt", "stufe": 1, "text": k})
         if night == "teil":
             gruende.append({"art": "nacht", "stufe": 1, "text": "Teilstunde (Dämmerung: BCMT/ECET innerhalb der Stunde)"})
-        pp = h.get("pp")
-        if pp is not None and pp >= cfg["platzrunde"]["niederschlag_gelb_pct"]:
-            gruende.append({"art": "regen", "stufe": 1, "text": f"Niederschlag {int(pp)} %"})
+        gruende.extend(gruende_nds)
         if level == 0 and gruende:
             level = 1
         elif level == 0 and night == "teil":
@@ -329,15 +446,21 @@ def rate_hour(cfg, h):
         if level < 2 and _sicherheit(p_green if level == 0 else p_nr, lead, cfg, h.get("belegt_ok", False)) == "unklar":
             sich = "unklar"
 
+    if level != 3 and sich == "belegt":
+        if (e.get("os") is not None and level != e["os"] and not e.get("og")) or (level == 0 and lead <= 1 and e.get("kr")):
+            sich = "wahrscheinlich"
+
     if night != "dunkel" and info and info["zaehlt"] and info["text"] and not info["ens_stufe"] and level < 3:
-        gruende.append({"art": "wind", "stufe": 0, "text": info["text"]})      # Anteil unter der Schwelle: nur nennen
+        gruende.append({"art": "ens", "stufe": 0, "text": info["text"]})       # Anteil unter der Schwelle: nur nennen
 
     if level == 2:                                         # rot (egal aus welcher Quelle): angezeigte Chance gedeckelt
         deckel = cfg["anzeige"]["chance_deckel_rot"] / 100.0
         p_green, p_nr = min(p_green, deckel), min(p_nr, deckel)
 
+    gruende.sort(key=lambda x: (-x["stufe"], ART_RANG.get(x["art"], 99)))     # das begrenzende Kriterium zuerst
+
     out = {
-        "t": iso(h["t"]), "lead_h": lead, "level": level, "level_name": LEVEL_NAMES[level],
+        "lead_h": lead, "level": level, "level_name": LEVEL_NAMES[level],
         "sicherheit": sich, "nacht": night,
         "p_gruen": None if night in ("dunkel", "tag_ausserhalb", "nachtflugverbot") else pround(p_green, lead, cfg),
         "p_nicht_rot": None if night in ("dunkel", "tag_ausserhalb", "nachtflugverbot") else pround(p_nr, lead, cfg),
@@ -346,7 +469,7 @@ def rate_hour(cfg, h):
         "p_basis_ok": None if pbg is None or night == "dunkel" else pround(pbg, lead, cfg),
         "p_sicht_ok": None if pvg is None or night == "dunkel" else pround(pvg, lead, cfg),
         "p_wind_ok": None if pwg is None or night == "dunkel" else pround(pwg, lead, cfg),
-        "grund": gruende, "quelle_basis": h.get("quelle_base"), "quelle_sicht": h.get("quelle_vis"),
+        "grund": gruende,
     }
     if lead < st["runde_p_ab_lead_h"]:
         if qb is not None:
@@ -361,8 +484,11 @@ def rate_hour(cfg, h):
         out["chance_basis"] = round(prod(pbn, pvn, info["pn_basis"]), 2)
         if info["text"]:
             out["ens_text"] = info["text"]
-    if h.get("pp") is not None:
-        out["niederschlag_pct"] = int(h["pp"])
+    r = e.get("r") or {}
+    if r.get("pp") is not None:
+        out["niederschlag_pct"] = int(round(r["pp"]))
+    if r.get("mm"):
+        out["niederschlag_mm"] = round(r["mm"], 1)
     return out
 
 
