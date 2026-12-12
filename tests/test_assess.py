@@ -251,6 +251,17 @@ def test_modus_nvfr_bewertet_abend_bis_23_uhr_und_edja():
     assert nvfr["tage"][0]["gruen"] is not None
 
 
+def test_modus_nvfr_nutzt_das_eigene_metar_des_nvfr_platzes():
+    """Rueckfall (ohne Plaetze-Lauf): Hauptplatz EDNH, NVFR in EDJA -> die Meldung aus EDJA zaehlt, nicht die Nachbarn."""
+    now = datetime(2026, 12, 9, 17, 0, tzinfo=timezone.utc)
+    tief = [m(ic, "1650", 6.2, [("OVC", 700)], "", 2, -1, day=9) for ic in ("ETSL", "EDMA", "ETHL")]
+    frei = m("EDJA", "1650", 6.2, [("BKN", 4000)], "", 2, -1, day=9)
+    mit = assess.build_mode(make_ctx(now, tief + [frei], base_ft=5000, n=6), "nvfr")
+    assert mit["deckel"]["basis_ft"] == 4000                     # AGL in EDJA, unveraendert
+    ohne = assess.build_mode(make_ctx(now, tief, base_ft=5000, n=6), "nvfr")
+    assert ohne["deckel"]["basis_ft"] < 1500                     # ohne eigene Meldung: Nachbarn
+
+
 def test_abgelaufenes_taf_zaehlt_nicht():
     """Kommt kein neues TAF, liefert der Dienst noch das alte: ausserhalb der Gueltigkeit darf es nichts mehr bewirken."""
     import metarlib as ml

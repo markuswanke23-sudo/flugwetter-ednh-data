@@ -499,14 +499,9 @@ def build_mode(ctx, mode_key):
     if mcfg["platz"].get("icao") != ctx["cfg"]["platz"].get("icao"):
         # Fremdplatz (z. B. EDJA bei NVFR): direkte Platz-METAR nutzen, keine EDNH-Webcam/Feedback uebernehmen
         icao = mcfg["platz"]["icao"]
-        direct = [o for o in (ctx.get("obs") or []) if o.get("icao") == icao]
-        if direct:
-            o = direct[0]
-            b = o.get("base_agl_ft") if o.get("base_agl_ft") is not None else o.get("base_ft")
-            v = o.get("vis_km")
-            lv = ml.level_of(v, b, cfg_m)
-            ctx_m["agg"] = {"n": 1, "ids": [icao], "base_cap": b, "vis_cap": v, "base_median": b, "vis_median": v,
-                            "stufen": {icao: lv}, "n_rot": 1 if lv == 2 else 0, "n_gruen": 1 if lv == 0 else 0}
+        direct = [o for o in (ctx.get("obs") or []) if o["ic"] == icao]
+        # eigene Meldung: Basis ueber dem eigenen Platz (nicht auf den Hauptplatz umgerechnet); sonst die Nachbarn mit den NVFR-Schwellen
+        ctx_m["agg"] = ml.aggregate([{**direct[0], "base": direct[0]["base_agl"], "in_filter": True}] if direct else ctx.get("obs") or [], cfg_m)
         ctx_m["webcam"] = None
         ctx_m["feedback"] = []
         ctx_m["gelernt"] = None
