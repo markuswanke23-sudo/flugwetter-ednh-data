@@ -2,6 +2,7 @@
 import threading
 from email.utils import formatdate
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlsplit
 
 import pytest
 
@@ -39,7 +40,8 @@ def server(monkeypatch):
     sleeps, clock = [], [1_800_000_000.0]
     monkeypatch.setattr(net, "_clock", lambda: clock[0])                                     # Fake-Uhr: sleep stellt sie vor
     monkeypatch.setattr(net, "_sleep", lambda s: (sleeps.append(s), clock.__setitem__(0, clock[0] + s)))
-    monkeypatch.setattr(net, "_cooldown_until", 0.0)
+    monkeypatch.setattr(net, "_cooldown", {})
+    monkeypatch.setattr(net, "_waited", {})
     net.FAILS.clear()
     yield f"http://127.0.0.1:{srv.server_port}/x", sleeps
     srv.shutdown()
@@ -81,6 +83,34 @@ def test_dauerhaft_gedrosselt_gibt_auf_und_meldet_fehler(server):
     assert _H.hits == net.THROTTLE_RETRIES + 1 and "x" in net.FAILS
 
 
+def test_wartebudget_je_server_danach_kein_warten_mehr(server):
+    url, sleeps = server
+    _H.script = [(429, {"Retry-After": "120"})] * 50
+    with pytest.raises(net.Throttled):
+        net.get(url, 5)
+    assert _H.hits == 3 and sum(sleeps) == net.WAIT_BUDGET_S          # 2 x 120 s gewartet, dann aufgegeben
+    for n in (4, 5, 6):                                                # weitere Abrufe: je ein Versuch, keine Wartezeit
+        with pytest.raises(net.Throttled):
+            net.get(url, 5)
+        assert _H.hits == n and sum(sleeps) == net.WAIT_BUDGET_S
+
+
+def test_erfolg_stellt_das_wartebudget_wieder_her(server):
+    url, sleeps = server
+    _H.script = [(429, {"Retry-After": "120"})] * 3
+    with pytest.raises(net.Throttled):
+        net.get(url, 5)
+    assert net.get(url, 5) == b"ok"
+    _H.script = [(429, {"Retry-After": "120"})]
+    assert net.get(url, 5) == b"ok" and sum(sleeps) == net.WAIT_BUDGET_S + 120
+
+
+def test_drosselung_eines_servers_bremst_andere_nicht(server):
+    url, sleeps = server
+    net._set_cooldown("api.example.invalid", 100.0)
+    assert net.get(url, 5) == b"ok" and sleeps == []
+
+
 def test_serverfehler_backoff_und_erfolg(server):
     url, sleeps = server
     _H.script = [(500, {}), (500, {})]
@@ -98,7 +128,7 @@ def test_404_nach_allen_versuchen_ist_fehler(server):
 
 def test_threads_teilen_die_drosselung(server):
     url, sleeps = server
-    net._set_cooldown(10.0)                            # z. B. Antwort 429 eines Threads -> alle Threads warten
+    net._set_cooldown(urlsplit(url).netloc, 10.0)      # z. B. Antwort 429 eines Threads -> alle Threads warten
     waits = []
     t = [threading.Thread(target=lambda: waits.append(net.get(url, 5))) for _ in range(3)]
     [x.start() for x in t]

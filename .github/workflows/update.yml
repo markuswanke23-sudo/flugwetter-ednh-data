@@ -16,7 +16,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
+      # Neuesten Stand des Zweigs holen, nicht den beim Ausloesen: ein wartender Lauf haette sonst den Daten-Commit seines
+      # Vorgaengers nicht und koennte seine Daten nicht speichern (Rebase-Konflikt).
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
