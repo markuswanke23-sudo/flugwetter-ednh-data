@@ -219,9 +219,10 @@ def wind_probs(cfg, w, g, dirdeg, ens=None, obs=None, ens_zaehlt=True):
         if ens_zaehlt:
             ab = wc["ensemble_anteil_status"]
             ens_stufe = 2 if p_rot >= ab else 1 if p_gelb >= ab else 0
-        p = p_rot if ens_stufe == 2 else p_gelb
+        rot = ens_stufe == 2 or (not ens_stufe and p_rot >= wc["hinweis_ab_anteil"])       # welche Grenze gemeint ist
+        p = p_rot if rot else p_gelb
         if p >= wc["hinweis_ab_anteil"]:
-            text = f"ECMWF-Läufe: {int(round(100 * p))} % über Grenze"
+            text = f"{int(round(100 * p))} % der ECMWF-Läufe über der {'Rot' if rot else 'Gelb'}grenze (Seitenwind/Böen)"
     stufe = max(basis, ens_stufe)
     abwertung = 1 - wc["abwertung_faktor"] * p_rot if ens_zaehlt and p_rot is not None else 1.0
     pg = (1.0 if stufe == 0 else 0.0) * abwertung
@@ -392,7 +393,7 @@ def bewerten(cfg, e, wind_fertig=None):
          f"Sicht eher {vk} km (p ≥ {y['sicht_km']:g} km: {int(round(100 * (pvn or 0)))} %)")
     basis_wind = info["basis_stufe"] if info else stufe_wind
     if basis_wind:                                         # Modell/Beobachtung ueber der Grenze
-        kopf = "Wind/Böen über Minimum" if basis_wind == 2 else "Wind/Böen grenzwertig"
+        kopf = "Wind/Böen über Grenze" if basis_wind == 2 else "Wind/Böen grenzwertig"
         dazu = f", Böenspanne {info['spanne']} kt" if info and info["spanne"] > cfg["platzrunde"]["wind"]["spanne_gut_kt"] else ""
         gruende.append({"art": "wind", "stufe": basis_wind, "text": f"{kopf} (Seitenwind {wind[3]} kt, Böen {wind[4]} kt{dazu})"})
     if info and info["ens_stufe"]:                          # ab morgen: das Ensemble hebt die Stufe an
@@ -449,9 +450,6 @@ def bewerten(cfg, e, wind_fertig=None):
     if level != 3 and sich == "belegt":
         if (e.get("os") is not None and level != e["os"] and not e.get("og")) or (level == 0 and lead <= 1 and e.get("kr")):
             sich = "wahrscheinlich"
-
-    if night != "dunkel" and info and info["zaehlt"] and info["text"] and not info["ens_stufe"] and level < 3:
-        gruende.append({"art": "ens", "stufe": 0, "text": info["text"]})       # Anteil unter der Schwelle: nur nennen
 
     if level == 2:                                         # rot (egal aus welcher Quelle): angezeigte Chance gedeckelt
         deckel = cfg["anzeige"]["chance_deckel_rot"] / 100.0
@@ -556,10 +554,12 @@ def compute_windows(hours, now, cfg, active_states=("tag",)):
     return res
 
 
-def day_level(w, min_green_h=2):
-    """Tagesstufe aus dem Fenster: gruen = zusammenhaengendes gruenes Fenster >= min_green_h, gelb = irgendein nicht-rotes Fenster"""
-    if w["gruen"] and w["gruen"]["stunden"] >= min_green_h:
+def day_level(w, min_h=2):
+    """Tagesstufe = Stufe des besten Fensters (wie fwutil.bestesFenster): gruener Abschnitt ab min_h Stunden, sonst
+    nicht-roter Abschnitt ab min_h, sonst die beste einzelne Stunde."""
+    g, y = w["gruen"], w["gelb_oder_besser"]
+    if g and g["stunden"] >= min_h:
         return 0
-    if w["gruen"] or w["gelb_oder_besser"]:
+    if y and y["stunden"] >= min_h:
         return 1
-    return 2
+    return 0 if g else 1 if y else 2

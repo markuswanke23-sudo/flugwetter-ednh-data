@@ -58,3 +58,33 @@ def test_speichern_und_laden(tmp_path):
     trend.anwenden(log, "X", stunden(JETZT), JETZT)
     trend.save(str(tmp_path), log)
     assert trend.load(str(tmp_path)) == log and trend.load(str(tmp_path / "fehlt")) == {}
+
+
+def test_vergleich_nur_mit_derselben_regelversion():
+    log = {}
+    ziel = stunden(JETZT + timedelta(hours=30))
+    trend.anwenden(log, "X", ziel, JETZT, "alt")
+    neu = stunden(JETZT + timedelta(hours=30), level=2)
+    assert trend.anwenden(log, "X", neu, JETZT + timedelta(hours=26), "neu") is None and "vor" not in neu[0]   # andere Regeln
+    assert [a["r"] for a in log["X"]] == ["alt", "neu"]
+    spaeter = stunden(JETZT + timedelta(hours=30), level=1)
+    assert trend.anwenden(log, "X", spaeter, JETZT + timedelta(hours=51), "neu") == (JETZT + timedelta(hours=26)).strftime("%Y-%m-%dT%H:%MZ")
+    assert spaeter[0]["vor"][0] == 2
+
+
+def test_nach_regelaenderung_wird_sofort_neu_gemerkt():
+    log = {}
+    trend.anwenden(log, "X", stunden(JETZT), JETZT, "alt")
+    trend.anwenden(log, "X", stunden(JETZT), JETZT + timedelta(minutes=30), "neu")
+    assert [a["r"] for a in log["X"]] == ["alt", "neu"]
+
+
+def test_vergleich_ohne_ensemble_anteil():
+    log = {}
+    h = stunden(JETZT + timedelta(hours=30), level=2, pn=0.2)
+    for x in h:
+        x["oe"] = [0, 0.8, 0.95]                            # Werte ohne ECMWF-Anteil
+    trend.anwenden(log, "X", h, JETZT)
+    neu = stunden(JETZT + timedelta(hours=30))
+    trend.anwenden(log, "X", neu, JETZT + timedelta(hours=26))
+    assert neu[0]["vor"] == [0, 0.8, 0.95]

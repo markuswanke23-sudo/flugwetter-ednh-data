@@ -79,6 +79,28 @@ def test_rollback_nimmt_die_juengste_eigene_sicherung_nicht_fremde_ordner(tmp_pa
     schreibe(bak / "flugwetter_20261212-080000", "gut", ziele.values())
     schreibe(bak / "gerichte_20261213-000000", "fremd", ["configuration.yaml"])
     schreibe(bak / "start_card_20261214", "fremd", ziele.values())      # sortiert hinten, gehoert uns nicht
+    schreibe(cfg, "neu", ["flugwetter_alter.yaml"])                    # Sicherung ohne diese Datei laesst sie stehen
     r = _nas(cfg, "-Rollback")
     assert r.returncode == 0, r.stdout + r.stderr
     assert [(cfg / z).read_text() for z in ziele] == ["gut", "gut", "gut"]
+    assert (cfg / "flugwetter_alter.yaml").read_text() == "neu"
+    schreibe(bak / "flugwetter_20261212-090000", "gut2", [*ziele.values(), "flugwetter_alter.yaml"])
+    assert _nas(cfg, "-Rollback").returncode == 0
+    assert (cfg / "flugwetter_alter.yaml").read_text() == "gut2"
+
+
+def test_heartbeat_nennt_fehlende_nebenquellen():
+    import dwd_icond2 as dwd
+    hb = {"status": "ok", "quellen": [], "fehlend": []}
+    dwd.quelle_dazu(hb, "Weitere Plätze", True)
+    assert hb["status"] == "ok" and hb["fehlend"] == []
+    dwd.quelle_dazu(hb, "Weitere Plätze", False)
+    assert hb["status"] == "degradiert" and hb["fehlend"] == ["Weitere Plätze"]
+    krit = {"status": "kritisch", "quellen": []}
+    dwd.quelle_dazu(krit, "Weitere Plätze", False)
+    assert krit["status"] == "kritisch"
+
+
+def test_notam_hinweis_ohne_interne_details():
+    import notam
+    assert notam.HINWEIS_AUS == "NOTAM derzeit nicht verfügbar – DFS-Briefing nutzen"

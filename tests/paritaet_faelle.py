@@ -75,7 +75,7 @@ def fenster(cfg, stunden, jetzt):
     hs = [{**h, "_t": datetime.fromisoformat(h["t"].replace("Z", "+00:00"))} for h in stunden]
     tage = rt.compute_windows(hs, jetzt, cfg)
     for w in tage:
-        w["stufe"] = rt.day_level(w, min_green_h=2)
+        w["stufe"] = rt.day_level(w, cfg["fenster"]["mindestlaenge_h"])
     return tage
 
 

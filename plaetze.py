@@ -193,7 +193,7 @@ def build_place(ctx_main, cfg_p, p, model, metars, om, ens, cal, omc):
     ctx = {"cfg": cfg_p, "now": ctx_main["now"], "obs": obs, "agg": ml.aggregate(obs, cfg_p),
            "obs_trend": ml.obs_trend([m for m in metars if not own or m.get("icaoId") == p["icao"]], cfg_p, now_ts),
            "model": model, "vis": vis_d, "vis_quelle": ctx_main["vis_quelle"], "om": om, "ens": ens, "taf": ctx_main["taf"],
-           "dwd": {}, "sat": None, "webcam": None, "feedback": [], "gelernt": None, "verlauf": ctx_main.get("verlauf")}
+           "dwd": {}, "sat": None, "webcam": None, "feedback": [], "gelernt": None, "verlauf": ctx_main.get("verlauf"), "regeln": ctx_main.get("regeln")}
     return ctx, vis_full
 
 
@@ -202,16 +202,16 @@ def document(ctx, bew, now, t0, t0e, hours_legacy, sicht_legacy, compact):
     nvfr = assess.build_mode(ctx, "nvfr")
     bew["stunden"] = compact(bew["stunden"])
     if verlauf is not None:
-        bew["vor_stand"] = trend_log.anwenden(verlauf, f"{ic}:vfr", bew["stunden"], now)
+        bew["vor_stand"] = trend_log.anwenden(verlauf, f"{ic}:vfr", bew["stunden"], now, ctx.get("regeln"))
     if nvfr:
         nvfr["stunden"] = compact(nvfr["stunden"])
         if verlauf is not None:
-            nvfr["vor_stand"] = trend_log.anwenden(verlauf, f"{ic}:nvfr", nvfr["stunden"], now)
+            nvfr["vor_stand"] = trend_log.anwenden(verlauf, f"{ic}:nvfr", nvfr["stunden"], now, ctx.get("regeln"))
         bew["modi"] = {"nvfr": nvfr}
     bew["modelle"] = {"basis": "ICON-D2 bis +48 h, danach ICON-EU", "sicht": ctx["vis_quelle"]}
     return {"icao": ctx["cfg"]["platz"]["icao"], "generated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "lauf": iso(t0), "eu_lauf": None if t0e is None else iso(t0e), "stunden": hours_legacy, "sicht_stunden": sicht_legacy,
-            "bewertung": {"version": 2, "erzeugt": iso(now), **bew}}
+            "bewertung": {"version": 2, "regel_version": ctx.get("regeln"), "erzeugt": iso(now), **bew}}
 
 
 def mittelpunkt(ctx_main, cfg, m, pool, d2, eu, t0, t0e, alter_h, metars, om, cal, omc, compact):
@@ -225,7 +225,7 @@ def mittelpunkt(ctx_main, cfg, m, pool, d2, eu, t0, t0e, alter_h, metars, om, ca
             continue
         stunden = compact(bew["stunden"])
         if ctx.get("verlauf") is not None:
-            trend_log.anwenden(ctx["verlauf"], f"{m['icao']}:{mode}", stunden, ctx_main["now"])
+            trend_log.anwenden(ctx["verlauf"], f"{m['icao']}:{mode}", stunden, ctx_main["now"], ctx.get("regeln"))
         out[mode] = {"stunden": stunden, "rwy": bew["rwy"]}
     return out
 

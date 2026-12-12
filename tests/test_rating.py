@@ -137,8 +137,8 @@ def test_ensemble_40_prozent_rot_senkt_nur_die_chance():
     r = _stunde(w)
     assert r["level"] == 0 and r["p_nicht_rot"] == pytest.approx(0.6) and r["chance_basis"] == 1.0
     assert (r["ens_p_gelb"], r["ens_p_rot"]) == (0.4, 0.4)
-    hinweis = next(g for g in r["grund"] if g["art"] == "ens")
-    assert hinweis["stufe"] == 0 and hinweis["text"] == "ECMWF-Läufe: 40 % über Grenze"
+    assert not [g for g in r["grund"] if g["art"] == "ens"]                 # unter der Statusschwelle nur im Tooltip
+    assert r["ens_text"] == "40 % der ECMWF-Läufe über der Rotgrenze (Seitenwind/Böen)"
 
 
 def test_ensemble_status_ab_der_haelfte():
@@ -148,13 +148,15 @@ def test_ensemble_status_ab_der_haelfte():
     assert w[2] == 1 and w[1] == 1.0
     rot = _stunde(rt.wind_probs(CFG, 10, 15, 263, _lauf(30)))
     assert rot["level"] == 2 and rot["p_nicht_rot"] == pytest.approx(0.4)
-    assert [g["text"] for g in rot["grund"]] == ["ECMWF-Läufe: 60 % über Grenze"]
+    assert [g["text"] for g in rot["grund"]] == ["60 % der ECMWF-Läufe über der Rotgrenze (Seitenwind/Böen)"]
+    gelb = _stunde(rt.wind_probs(CFG, 10, 15, 263, _lauf(30, 22)))         # nur ueber der Gut-Grenze
+    assert [g["text"] for g in gelb["grund"]] == ["60 % der ECMWF-Läufe über der Gelbgrenze (Seitenwind/Böen)"]
 
 
 def test_ensemble_unter_dem_hinweisanteil_wird_nicht_erwaehnt():
     r = _stunde(rt.wind_probs(CFG, 10, 15, 263, _lauf(9)))                  # 18 %
     assert not r["grund"] and "ens_text" not in r
-    assert _stunde(rt.wind_probs(CFG, 10, 15, 263, _lauf(10)))["ens_text"] == "ECMWF-Läufe: 20 % über Grenze"
+    assert _stunde(rt.wind_probs(CFG, 10, 15, 263, _lauf(10)))["ens_text"] == "20 % der ECMWF-Läufe über der Rotgrenze (Seitenwind/Böen)"
 
 
 def test_ensemble_seitenwind_je_lauf_aus_richtung_und_boeen():
@@ -173,7 +175,7 @@ def test_boeenspanne_zaehlt_im_ensemble_nicht():
 def test_heute_aendert_das_ensemble_nichts():
     ohne = rt.wind_probs(CFG, 10, 15, 263, ens_zaehlt=False)
     mit = rt.wind_probs(CFG, 10, 15, 263, _lauf(50), ens_zaehlt=False)
-    assert mit[:5] == ohne[:5] and mit[5]["text"] == "ECMWF-Läufe: 100 % über Grenze"
+    assert mit[:5] == ohne[:5] and mit[5]["text"] == "100 % der ECMWF-Läufe über der Rotgrenze (Seitenwind/Böen)"
     r = _stunde(mit)
     assert r["level"] == 0 and r["p_nicht_rot"] == 1.0 and r["sicherheit"] == _stunde(ohne)["sicherheit"]
     assert not r["grund"] and r["ens_text"]                                 # nur Hinweis fuer Tooltip/Info
@@ -209,7 +211,7 @@ def test_windgrenzen_tabelle(w, g, richtung, stufe):
 
 def test_windgrund_nennt_die_spanne_wenn_sie_der_anlass_ist():
     grund = next(x for x in _stunde(rt.wind_probs(CFG, 6, 19, 263))["grund"] if x["art"] == "wind")
-    assert grund["text"] == "Wind/Böen über Minimum (Seitenwind 0 kt, Böen 19 kt, Böenspanne 13 kt)"
+    assert grund["text"] == "Wind/Böen über Grenze (Seitenwind 0 kt, Böen 19 kt, Böenspanne 13 kt)"
 
 
 def test_rot_deckelt_die_chance_aus_jeder_quelle():
@@ -277,3 +279,12 @@ def test_stundenwerte_fuer_niederschlag_nehmen_den_unguenstigeren_rand():
     om["2026-12-12T11:00Z"]["weather_code"] = 100
     assert assess.niederschlag_stunde(om, t)["wc"] == 95
     assert assess.niederschlag_stunde({}, t) == {}
+
+
+def test_tagesstufe_kurze_spitze_zaehlt_nicht():
+    f = lambda g, y: {"gruen": {"stunden": g} if g else None, "gelb_oder_besser": {"stunden": y} if y else None}
+    assert rt.day_level(f(2, 2), 2) == 0
+    assert rt.day_level(f(1, 5), 2) == 1                    # eine gruene Stunde in einem laengeren gelben Abschnitt
+    assert rt.day_level(f(1, 1), 2) == 0                    # nur eine Stunde: sie zaehlt
+    assert rt.day_level(f(0, 1), 2) == 1 and rt.day_level(f(0, 0), 2) == 2
+    assert rt.day_level(f(2, 6), 3) == 1                    # Mindestlaenge kommt aus der Konfiguration

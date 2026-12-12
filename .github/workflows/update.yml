@@ -66,14 +66,13 @@ jobs:
         continue-on-error: true
       - name: Daten committen
         if: always() && (steps.calc.outcome == 'success' || steps.calc.outcome == 'failure')
-        # Es werden nur die Daten-JSONs aus .stage_list (und das Webcam-Beispielverzeichnis) gestaged, nie Code (kein git add -A).
+        # Es werden nur die Daten-JSONs aus .stage_list gestaged, nie Code (kein git add -A) und keine Webcam-Bilder (oeffentliches Repo).
         # Code-Commits macht der Mensch; Bot und Mensch beruehren nie dieselben Dateien, daher braucht der Rebase keine Konflikt-Strategie
         # (ein echter Konflikt bricht ab, statt stillschweigend Log-Eintraege zu ueberschreiben).
         run: |
           git config user.name "icond2-bot"
           git config user.email "icond2-bot@users.noreply.github.com"
           [ -s .stage_list ] && xargs git add -- < .stage_list
-          [ -d webcam ] && git add -A -- webcam
           if git diff --cached --quiet; then echo "keine Aenderung"; exit 0; fi
           git commit -m "ICON-D2 Update"
           for i in 1 2 3; do

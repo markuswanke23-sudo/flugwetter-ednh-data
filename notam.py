@@ -11,6 +11,8 @@ import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
 
+from net import log
+
 TOKEN_URL = "https://api.autorouter.aero/v1.0/oauth2/token"
 NOTAM_URL = "https://api.autorouter.aero/v1.0/notam"
 UA = "flugwetter-ednh/1.0"
@@ -304,12 +306,16 @@ def _fetch_rows(token, now_ts, horizon_h=HORIZONT_H, timeout=25):
     return rows
 
 
+HINWEIS_AUS = "NOTAM derzeit nicht verfügbar – DFS-Briefing nutzen"
+
+
 def fetch(cfg, now):
     """Laedt VFR-NOTAMs fuer die Region. Gibt immer ein Dict mit ok/hinweis/items zurueck (bricht nie ab)."""
     user = os.environ.get("AUTOROUTER_USER", "").strip()
     pw = os.environ.get("AUTOROUTER_PASS", "").strip()
     if not user or not pw:
-        return {"ok": False, "konfiguriert": False, "hinweis": "Autorouter-Secrets (AUTOROUTER_USER / AUTOROUTER_PASS) fehlen", "items": []}
+        log("NOTAM: AUTOROUTER_USER / AUTOROUTER_PASS fehlen")
+        return {"ok": False, "konfiguriert": False, "hinweis": HINWEIS_AUS, "items": []}
     now_ts = int(now.timestamp())
     try:
         tok = _get_token(user, pw)
@@ -325,4 +331,5 @@ def fetch(cfg, now):
             "items": items,
         }
     except Exception as e:  # noqa: BLE001
-        return {"ok": False, "konfiguriert": True, "hinweis": f"Autorouter-Abruf fehlgeschlagen: {e}", "items": []}
+        log("NOTAM-Abruf (Autorouter):", e)                      # Einzelheiten nur ins Log, die Datei ist oeffentlich
+        return {"ok": False, "konfiguriert": True, "hinweis": HINWEIS_AUS, "items": []}

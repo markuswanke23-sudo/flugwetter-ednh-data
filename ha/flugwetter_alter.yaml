@@ -8,6 +8,7 @@
 #   Info      Daten >= ha_info_min (95 min) und < kritisch  -> einmalige Info
 #   Kritisch  Daten >= alter_veraltet_min (180 min) ODER Datei nicht lesbar/unavailable/unknown (Alter = 999) -> alle 3 h, mit Entwarnung
 #   Quellen   bewertung.heartbeat.status == "kritisch" (z. B. Modell oder METAR ausgefallen)   -> alle 3 h, mit Entwarnung
+#   Hinweis   status == "degradiert" seit 2 h (z. B. ECMWF-Ensemble oder weitere Plaetze)      -> einmal taeglich
 # Die Schwellen (95/180) kommen aus flugwetter_config.json -> icond2.json (bewertung.schwellen.betrieb); fehlen sie (alte Datei), gelten 95/180.
 
 rest:
@@ -24,6 +25,7 @@ rest:
         json_attributes_path: "$.bewertung.heartbeat"
         json_attributes:
           - ausgefallen
+          - fehlend
       - name: Flugwetter Schwelle Info
         unique_id: flugwetter_schwelle_info
         unit_of_measurement: min
@@ -67,8 +69,27 @@ template:
         state: "{{ states('sensor.flugwetter_quellenstatus') == 'kritisch' }}"
         attributes:
           ausgefallen: "{{ state_attr('sensor.flugwetter_quellenstatus', 'ausgefallen') | default([], true) | join(', ') }}"
+      - name: Flugwetter Quellen Eingeschraenkt
+        unique_id: flugwetter_quellen_eingeschraenkt
+        delay_on: "02:00:00"
+        state: "{{ states('sensor.flugwetter_quellenstatus') == 'degradiert' }}"
+        attributes:
+          fehlend: "{{ state_attr('sensor.flugwetter_quellenstatus', 'fehlend') | default([], true) | join(', ') }}"
 
 alert:
+  flugwetter_quellen_eingeschraenkt:
+    name: Flugwetter Quelle eingeschraenkt
+    entity_id: binary_sensor.flugwetter_quellen_eingeschraenkt
+    state: "on"
+    repeat: 1440
+    can_acknowledge: true
+    skip_first: false
+    title: "Flugwetter - Quelle fehlt"
+    message: >-
+      Seit 2 h fehlt eine Nebenquelle: {{ state_attr('binary_sensor.flugwetter_quellen_eingeschraenkt', 'fehlend') or 'unbekannt' }}.
+      Die Bewertung laeuft weiter; GitHub-Actions-Log pruefen.
+    notifiers:
+      - mobile_app_galaxy_s25_ultra
   flugwetter_daten_info:
     name: Flugwetter Daten verzoegert
     entity_id: binary_sensor.flugwetter_daten_info

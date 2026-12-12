@@ -124,3 +124,14 @@ def test_zweiter_sensor_fuer_heartbeat(pkg):
     assert "Flugwetter Quellenstatus" in names
     hb = [s for r in pkg["rest"] for s in r["sensor"] if s["name"] == "Flugwetter Quellenstatus"][0]
     assert "heartbeat" in hb["value_template"] and "ausgefallen" in hb["json_attributes"]
+
+
+def test_hinweis_wenn_eine_nebenquelle_fehlt(pkg):
+    src = _tmpl(pkg, "binary_sensor", "Flugwetter Quellen Eingeschraenkt")
+    assert render(src, {"sensor.flugwetter_quellenstatus": "degradiert"}) == "True"
+    for s in ("ok", "kritisch", "unknown", "unavailable"):
+        assert render(src, {"sensor.flugwetter_quellenstatus": s}) == "False"
+    a = pkg["alert"]["flugwetter_quellen_eingeschraenkt"]
+    assert a["repeat"] == 1440 and a["notifiers"]
+    hb = [s for r in pkg["rest"] for s in r["sensor"] if s["name"] == "Flugwetter Quellenstatus"][0]
+    assert "fehlend" in hb["json_attributes"]

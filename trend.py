@@ -1,7 +1,10 @@
 """Abgleich mit der Vorhersage von gestern: wird dieselbe Stunde jetzt besser oder schlechter als vorhergesagt?
 
 Je Platz und Modus ("EDNH:vfr") liegen in trend_log.json Momentaufnahmen im Abstand von ABSTAND_H Stunden:
-{"t": Ausgabezeit, "ab": erste Stunde, "w": [Code je Stunde, -1 = keine Bewertung]}.
+{"t": Ausgabezeit, "r": Regelversion, "ab": erste Stunde, "w": [Code je Stunde, -1 = keine Bewertung]}.
+Verglichen werden nur Aufnahmen derselben Regelversion (regelversion.py): sonst saehe eine Regelaenderung wie eine Wetteraenderung aus.
+Gemerkt und verglichen werden die Werte OHNE ECMWF-Ensemble ("oe", falls es etwas aendert): es zaehlt erst ab morgen, sonst
+wechselte dieselbe Stunde allein durch den Tageswechsel die Stufe.
 Jede Stunde der neuen Ausgabe bekommt "vor": [Stufe, p_gruen, p_nicht_rot] aus der Vergleichsaufnahme: die juengste,
 die mindestens REF_H alt ist, sonst die aelteste von gestern (Ortszeit, mindestens MIN_H alt). Reicht sie nicht bis zur
 Stunde (letzter Vorhersagetag), zaehlt die naechstjuengere von gestern. Ohne Aufnahme von gestern kein Vergleich."""
@@ -27,7 +30,8 @@ def _alter_h(aufnahme, now):
 def _code(h):
     if h.get("level") is None or h["level"] > 2 or h.get("p_nicht_rot") is None:
         return -1
-    return h["level"] * 10000 + round((h.get("p_gruen") or 0) * 20) * 100 + round(h["p_nicht_rot"] * 20)
+    level, pg, pn = h.get("oe") or (h["level"], h.get("p_gruen"), h["p_nicht_rot"])
+    return level * 10000 + round((pg or 0) * 20) * 100 + round(pn * 20)
 
 
 def _werte(c):
@@ -62,23 +66,25 @@ def referenz(aufnahmen, now):
     return next((a for a in aufnahmen if _gestern(a, now)), None)
 
 
-def merken(aufnahmen, stunden, now):
+def merken(aufnahmen, stunden, now, regeln=None):
     """Momentaufnahme anhaengen, wenn die letzte alt genug ist, und Abgelaufenes entfernen."""
-    if stunden and (not aufnahmen or _alter_h(aufnahmen[-1], now) >= ABSTAND_H - 0.1):
+    neue_regeln = bool(aufnahmen) and aufnahmen[-1].get("r") != regeln          # nach einer Regelaenderung sofort neu merken
+    if stunden and (not aufnahmen or neue_regeln or _alter_h(aufnahmen[-1], now) >= ABSTAND_H - 0.1):
         je = {_zeit(h["t"]): _code(h) for h in stunden}
         ab, bis = min(je), max(je)
         n = int((bis - ab).total_seconds() // 3600)
-        aufnahmen.append({"t": now.strftime(_FMT), "ab": ab.strftime(_FMT), "w": [je.get(ab + timedelta(hours=i), -1) for i in range(n + 1)]})
+        aufnahmen.append({"t": now.strftime(_FMT), "r": regeln, "ab": ab.strftime(_FMT), "w": [je.get(ab + timedelta(hours=i), -1) for i in range(n + 1)]})
     aufnahmen[:] = [a for a in aufnahmen if _alter_h(a, now) <= BEHALTEN_H]
 
 
-def anwenden(log, key, stunden, now):
+def anwenden(log, key, stunden, now, regeln=None):
     """Haengt "vor" an die Stunden und merkt sich den jetzigen Stand. -> Zeit der Vergleichsausgabe oder None."""
     aufnahmen = log.setdefault(key, [])
-    ref = referenz(aufnahmen, now)
+    gleiche = [a for a in aufnahmen if a.get("r") == regeln]
+    ref = referenz(gleiche, now)
     if ref:
         # reicht die Vergleichsausgabe nicht so weit (letzter Vorhersagetag), zaehlt je Stunde die naechstjuengere von gestern
-        juenger = [a for a in aufnahmen if _zeit(a["t"]) > _zeit(ref["t"]) and _gestern(a, now)]
+        juenger = [a for a in gleiche if _zeit(a["t"]) > _zeit(ref["t"]) and _gestern(a, now)]
         frueher = {}
         for a in [ref, *juenger]:
             ab = _zeit(a["ab"])
@@ -88,5 +94,5 @@ def anwenden(log, key, stunden, now):
         for h in stunden:
             if h["t"] in frueher and _code(h) >= 0:
                 h["vor"] = _werte(frueher[h["t"]])
-    merken(aufnahmen, stunden, now)
+    merken(aufnahmen, stunden, now, regeln)
     return ref["t"] if ref else None

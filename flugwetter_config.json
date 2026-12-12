@@ -115,7 +115,7 @@
     "stufen_verhaeltnis": [0.12, 0.25, 0.45, 0.70],
     "beispiele_pro_tag": 3,
     "beispiele_aufbewahren_tage": 7,
-    "beispiel_zeiten_lokal": ["09:30", "12:30", "15:30"],
+    "beispiel_zeiten_lokal": [],
     "landmarken_datei": "webcam_landmarks.json",
     "max_alter_min": 30,
     "zuverlaessig_faktor": 5.0,
@@ -130,7 +130,7 @@
     "pixel_radius": 1
   },
 
-  "fenster": { "p_methode": "mittel", "max_tage": 5 },
+  "fenster": { "_hinweis": "Bestes Fenster: Abschnitte ab mindestlaenge_h Stunden gehen kuerzeren vor; Einzelstunden nur, wenn es keinen laengeren Abschnitt gibt. Gilt auch fuer die Tagesstufe.", "p_methode": "mittel", "max_tage": 5, "mindestlaenge_h": 2 },
 
   "feedback": { "github_repo": "markuswanke23-sudo/flugwetter-ednh-data", "aufbewahren_tage": 30 },
 
@@ -154,9 +154,12 @@
     "raum_nm": { "EDNH": 25 }, "korridor_nm": 5, "bis_fl": 75, "max_radius_nm": 50
   },
   "anzeige": {
-    "_hinweis": "Anzeige 'Chance fliegbar' (Karte): Pfeil = besser/schlechter als vorhergesagt (Vorhersage von gestern, trend.py), bezogen auf das beste Fenster, ohne Fenster den Tag: erst Stufe, dann Stunden in dieser Stufe, dann Prozentwert; Pfeil hoch/runter erst ab tendenz_schwelle_pp Prozentpunkten. Bestes Fenster = beste Statusstufe des Tages. chance_deckel_rot: hoechste angezeigte Chance bei Status rot.",
+    "_hinweis": "Prozentwert (Karte) = Modellchance, mindestens die angezeigte Stufe zu erreichen (gruen: 'fliegbar', sonst 'mindestens eingeschraenkt'); unter chance_ab_pct wird nichts gezeigt. Unter dem Spread nebel_spread_k steht 'Nebelgefahr', aber nur bei Wind bis nebel_wind_kt oder ausserhalb 09-17 Uhr. Pfeil = besser/schlechter als vorhergesagt (Vorhersage von gestern, trend.py), bezogen auf das beste Fenster, ohne Fenster den Tag: erst Stufe, dann Stunden in dieser Stufe, dann Prozentwert; Pfeil hoch/runter erst ab tendenz_schwelle_pp Prozentpunkten. Bestes Fenster = beste Statusstufe des Tages. chance_deckel_rot: hoechste angezeigte Chance bei Status rot.",
     "tendenz_schwelle_pp": 10,
     "chance_gruen_ab": 75,
+    "chance_ab_pct": 30,
+    "nebel_spread_k": 3,
+    "nebel_wind_kt": 8,
     "chance_deckel_rot": 40
   },
   "gafor": {

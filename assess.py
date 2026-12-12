@@ -452,9 +452,8 @@ def build(ctx):
     vergleich = comparison({**ctx, "agg": agg}, jetzt) if hours else None
     active = ("nvfr",) if zeit == "nacht_bis_23" else ("tag",)
     wins = rt.compute_windows(hours, now, cfg, active_states=active)
-    min_gh = ctx.get("_min_green_h", 2)
     for w in wins:
-        w["stufe"] = rt.day_level(w, min_green_h=min_gh)
+        w["stufe"] = rt.day_level(w, cfg["fenster"]["mindestlaenge_h"])
     for h in hours:
         h.pop("_t", None)
         h.pop("_ring_text", None)
@@ -510,7 +509,7 @@ def build_mode(ctx, mode_key):
     cfg_m["platz"] = {**ctx["cfg"]["platz"], **mcfg["platz"]}
     cfg_m["platzrunde"] = {**ctx["cfg"]["platzrunde"], "gruen": mcfg["gruen"], "gelb": mcfg["gelb"]}
     ctx_m = {**ctx, "cfg": cfg_m, "_zeit": mcfg.get("zeit", "tag"), "_schluss_uhr": mcfg.get("schluss_uhr", 23),
-             "_min_green_h": 1 if mcfg.get("zeit") == "nacht_bis_23" else 2}
+             }
     if mcfg["platz"].get("icao") != ctx["cfg"]["platz"].get("icao"):
         # Fremdplatz (z. B. EDJA bei NVFR): direkte Platz-METAR nutzen, keine EDNH-Webcam/Feedback uebernehmen
         icao = mcfg["platz"]["icao"]
