@@ -199,7 +199,6 @@
   "anzeige": {
     "_hinweis": "Prozentwert (Karte) = Modellchance, mindestens die angezeigte Stufe zu erreichen (gruen: 'fliegbar', sonst 'mindestens eingeschraenkt'); unter chance_ab_pct wird nichts gezeigt. Unter dem Spread nebel_spread_k steht 'Nebelgefahr', aber nur bei Wind bis nebel_wind_kt oder ausserhalb 09-17 Uhr. Pfeil = besser/schlechter als vorhergesagt (Vorhersage von gestern, trend.py), bezogen auf das beste Fenster, ohne Fenster den Tag: erst Stufe, dann Stunden in dieser Stufe, dann Prozentwert; Pfeil hoch/runter erst ab tendenz_schwelle_pp Prozentpunkten. Bestes Fenster = beste Statusstufe des Tages. chance_deckel_rot: hoechste angezeigte Chance bei Status rot.",
     "tendenz_schwelle_pp": 10,
-    "nullgradgrenze_hinweis_ft": 10000,
     "chance_gruen_ab": 75,
     "chance_ab_pct": 30,
     "nebel_spread_k": 3,
