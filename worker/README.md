@@ -21,7 +21,8 @@ Ablauf:
 GitHub -> Settings -> Developer settings -> Personal access tokens -> Fine-grained tokens -> Generate new token
 - Repository access: **Only select repositories** -> `flugwetter-ednh-data`
 - Repository permissions: **Actions: Read and write** (Metadata: Read-only wird automatisch gesetzt), sonst nichts
-- Ablauf: z. B. 1 Jahr (Erinnerung im Kalender setzen; ein abgelaufenes Token zeigt der Worker als Fehler im Log)
+- Ablauf: das jetzige Token gilt bis **08.03.2027** (Erinnerung im Kalender setzen; ein abgelaufenes Token zeigt der Worker
+  als Fehler im Log). Erneuern und Alternativen: `docs/betrieb.md`
 
 ## Einrichtung
 Kurzform: `worker\setup.ps1` ausfuehren (Login, Token verdeckt abfragen, Secret setzen, deployen). Einzeln:

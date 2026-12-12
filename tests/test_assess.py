@@ -107,7 +107,7 @@ def test_umgebung_nebel_ohne_evidenz_ist_nie_gruen_sondern_gelb_unklar():
     res = assess.build(make_ctx(now, MEM_FOG, n=6))
     assert res["jetzt"]["level"] == 1
     assert res["jetzt"]["sicherheit"] in ("unklar", "wahrscheinlich")
-    assert "unklar" in res["vergleich"]["zeile"] and "Memmingen" in res["vergleich"]["zeile"]
+    assert "eingeschränkt fliegbar (unsicher)" in res["vergleich"]["zeile"] and "Memmingen" in res["vergleich"]["zeile"]
 
 
 def test_umgebung_nebel_mit_webcam_und_satellit_ist_gruen_mit_begruendung():

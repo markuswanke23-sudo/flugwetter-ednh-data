@@ -213,7 +213,7 @@ def comparison(ctx, jetzt):
     ed = ["fliegbar", "eingeschränkt fliegbar", "nicht fliegbar", "Nacht"][jetzt["level"]]
     platz = cfg["platz"]["name"]
     if jetzt["level"] in (1, 2) and zu and not jetzt.get("lokal", {}).get("fuer") and not jetzt.get("lokal", {}).get("gegen"):
-        ed = "unklar" if jetzt["level"] == 1 else ed
+        ed = "eingeschränkt fliegbar (unsicher)" if jetzt["level"] == 1 else ed
     near = umg[0] if umg else None
     if not near:
         zeile = f"Keine aktuellen Nachbar-METAR · {platz} (geschätzt): {ed}"
@@ -375,7 +375,7 @@ def build(ctx):
             if can_raise and lead <= 2 and p_model(k) <= pm0 + 0.1:
                 w = raise_w[lead]
                 if bd is not None and agg.get("base_median") is not None:
-                    bd = rt.Dist.point(min(agg["base_median"], 5000), kl["basis_ft"]).mix(bd, w) if True else bd
+                    bd = rt.Dist.point(min(agg["base_median"], 5000), kl["basis_ft"]).mix(bd, w)
                 if vd is not None and agg.get("vis_median") is not None:
                     vd = rt.Dist.point(agg["vis_median"], kl["sicht_km"]).mix(vd, w)
         # TAF: erwartet ein naher Platz rot -> kein Gruen

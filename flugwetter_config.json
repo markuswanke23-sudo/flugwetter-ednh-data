@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "_hinweis": "Zentrale Konfiguration: alle Schwellen, Stationen, Radien, Gewichte. Aenderungen wirken in Pipeline, Webapp, HA und NAS gleichzeitig (Wird ins JSON gespiegelt).",
+  "_hinweis": "Zentrale Konfiguration: alle Schwellen, Stationen, Radien, Gewichte. Aenderungen wirken in Pipeline, Webapp, HA und NAS gleichzeitig (wird ins JSON gespiegelt).",
 
   "platz": {
     "icao": "EDNH", "name": "Bad Wörishofen",
@@ -138,7 +138,8 @@
     "log_stunden": 12,
     "log_tage": 30,
     "falsch_gruen_ziel": 0.05,
-    "wahrheit_beob_alter_min": 40
+    "wahrheit_beob_alter_min": 40,
+    "min_stunden_je_bucket": 20, "log_folgetage": 2, "log_folge_stunden_lokal": [8, 11, 14, 17]
   },
 
   "umkreis": {

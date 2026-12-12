@@ -8,6 +8,7 @@ Aufruf:  python validate_output.py [Verzeichnis] [--list Datei]
 Exit-Code: 0 alles in Ordnung, 1 icond2.json ungueltig oder fehlt (der Workflow meldet den Lauf dann als fehlgeschlagen),
 2 eine Hilfsdatei war ungueltig (sie wird nicht committet, icond2.json aber schon).
 """
+import glob
 import json
 import os
 import sys
@@ -60,6 +61,9 @@ def validate(outdir="."):
             bad[name] = errs
         else:
             good.append(name)
+    for p in sorted(glob.glob(os.path.join(outdir, "kalibrierung", "kalibrierung-*.md"))):     # Wochenbericht (Text)
+        if os.path.getsize(p):
+            good.append("kalibrierung/" + os.path.basename(p))
     return good, bad
 
 

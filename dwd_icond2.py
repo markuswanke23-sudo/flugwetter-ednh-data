@@ -14,6 +14,7 @@ import statistics
 import sys
 import time
 from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 import assess
 import dwdobs
@@ -280,6 +281,7 @@ def main():
             entry["ref"] = verify.referenz(obs, CFG)
         except Exception as e:  # noqa: BLE001
             log("Referenz fuers Log fehlgeschlagen:", e)
+        folge = folgestunden(bew["stunden"], now, CFG["verifikation"])
         lg = {h["t"]: h for h in hours_legacy}
         sl = {h["t"]: h for h in sicht_legacy}
         for h in bew["stunden"][: CFG["verifikation"]["log_stunden"] + 1]:
@@ -287,6 +289,9 @@ def main():
             entry["hours"].append({"t": h["t"], "basis_ft": None if b_ft is None else min(int(b_ft), 9999), "vis_km": (sl.get(h["t"]) or {}).get("vis_km"),
                                    "level": h["level"], "p_gruen": h.get("p_gruen"), "p_nicht_rot": h.get("p_nicht_rot"),
                                    **{k: h[k] for k in ("ens_p_gelb", "ens_p_rot", "chance_basis") if k in h}})
+        schon = {h["t"] for h in entry["hours"]}
+        entry["hours"] += [{"t": h["t"], "level": h["level"], **{k: h[k] for k in ("p_gruen", "p_nicht_rot", "ens_p_rot", "chance_basis") if k in h}}
+                           for h in folge if h["t"] not in schon]
         if not any(e["issued"][:13] == entry["issued"][:13] for e in flog):          # eine Ausgabe je Stunde (Log bleibt klein)
             flog.append(entry)
         cut = iso(now - timedelta(days=CFG["verifikation"]["log_tage"]))
@@ -294,6 +299,12 @@ def main():
         jsave("forecast_log.json", flog)
     except Exception as e:  # noqa: BLE001
         log("Log fehlgeschlagen:", e)
+    try:                                             # woechentlicher Bericht zur Trefferquote (kalibrierung/)
+        import kalibrierbericht
+        if kalibrierbericht.faellig(OUT, now.date()):
+            kalibrierbericht.schreiben(OUT, CFG, now.date())
+    except Exception as e:  # noqa: BLE001
+        log("Kalibrierungsbericht fehlgeschlagen:", e)
 
     ntm = None
     prev_ntm = (prev or {}).get("notams") if isinstance(prev, dict) else None
@@ -385,6 +396,17 @@ def legacy_fields(d2, eu, t0, t0e, bew, vis_d, base_samples):
         sicht.append({"t": k, "vis_km": round(fin, 1), "vis_klasse": rt.vis_klasse(fin, CFG), "vis_km_cal": calkm, "vis_cal_klasse": vis.CLASS_LAB[c], "p_lt5": round(plt5, 2),
                       "vis_guard": bool(capv is not None and capv < calkm), "model_vis_km": None if mv is None else round(mv, 2)})
     return hours, sicht
+
+
+def folgestunden(stunden, now, cfg_v):
+    """Stunden der naechsten Tage fuers Prognoselog: nur einzelne Ortszeit-Stunden, damit es klein bleibt."""
+    zone = ZoneInfo("Europe/Berlin")
+    heute, out = now.astimezone(zone).date(), []
+    for h in stunden:
+        t = parse_iso(h["t"]).astimezone(zone)
+        if 1 <= (t.date() - heute).days <= cfg_v.get("log_folgetage", 2) and t.hour in cfg_v.get("log_folge_stunden_lokal", []) and h.get("level") != 3:
+            out.append(h)
+    return out
 
 
 # ---------------------------------------------------------------- Betrieb: Heartbeat, Exit-Code
