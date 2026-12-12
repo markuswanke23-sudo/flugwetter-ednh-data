@@ -13,6 +13,8 @@ FOG_RE = re.compile(r"(^|\s)[-+]?(BR|FG|BCFG|MIFG|PRFG|FZFG|VCFG)(\s|$)")
 PRECIP_RE = re.compile(r"(^|\s)[-+]?(RA|SN|DZ|SG|PL|GR|GS|SH|TS|FZRA|FZDZ|UP)")
 TS_RE = re.compile(r"(^|\s)[-+]?(VC)?TS")
 CEIL_COVER = ("BKN", "OVC", "OVX", "VV")
+# Automatische Meldung ohne Wolkenangabe ("//////", "BKN///", "VV///", "///015"): Basis unbekannt, nicht wolkenlos
+WOLKEN_UNBEKANNT_RE = re.compile(r"(?<=\s)(//////|(BKN|OVC|VV)///|///\d{3})(CB|TCU|///)?(?=\s|=|$)")
 
 
 def vis_km(v, max_km=10.0):
@@ -65,10 +67,12 @@ def normalize_metar(m, cfg, now_ts):
     wx = str(m.get("wxString") or "")
     vis = vis_km(m.get("visib"), cfg["metar"]["max_vis_km"])
     b_agl = ceiling_agl(m.get("clouds"))
+    if b_agl >= NONE_FT and WOLKEN_UNBEKANNT_RE.search(raw.split(" RMK")[0]):
+        b_agl = None
     return {
         "ic": ic, "name": s["name"], "km": s["km"], "dz_m": s["dz_m"], "gewicht": s.get("gewicht", 1.0),
         "age": int(round(age)), "t": datetime.fromtimestamp(m["obsTime"], timezone.utc),
-        "vis": vis, "base_agl": b_agl, "base": base_to_ednh(b_agl, s["elev_m"], cfg),
+        "vis": vis, "base_agl": b_agl, "base": None if b_agl is None else base_to_ednh(b_agl, s["elev_m"], cfg),
         "fog": bool(FOG_RE.search(wx)), "wx": wx, "precip": bool(PRECIP_RE.search(wx)), "ts": bool(TS_RE.search(wx)),
         "temp": m.get("temp"), "dew": m.get("dewp"), "wdir": m.get("wdir"), "wspd": m.get("wspd"), "wgst": m.get("wgst"),
         "auto": "AUTO" in raw, "unsicher": ("//" in raw), "qnh": m.get("altim"), "raw": raw,
@@ -129,7 +133,7 @@ def aggregate(obs, cfg, extra_vis=None):
     vs = [(o["vis"], o["km"], o["gewicht"]) for o in use if o["vis"] is not None]
     if extra_vis:
         vs += [(v, km, g) for v, km, g, _ in extra_vis if v is not None]
-    bs = [(min(o["base"], 5000), o["km"], o["gewicht"]) for o in use]
+    bs = [(min(o["base"], 5000), o["km"], o["gewicht"]) for o in use if o["base"] is not None]
     res = {
         "n": len(use), "ids": [o["ic"] for o in use],
         "vis_worst2": worst2(vs), "base_worst2": worst2(bs) if bs else None,
@@ -141,7 +145,8 @@ def aggregate(obs, cfg, extra_vis=None):
         "n_gelb": sum(1 for o in use if level_of(o["vis"], o["base"], cfg) == 1),
         "vis_max": max((v for v, _, _ in vs), default=None), "base_max": max((b for b, _, _ in bs), default=None),
         "fog": [o["ic"] for o in use if o["fog"]],
-        "stufen": {o["ic"]: level_of(o["vis"], o["base"], cfg) for o in use},
+        # Uebereinstimmung: ohne Wolkenangabe kann eine Station "schlecht" (Sicht) belegen, aber nicht "gut"
+        "stufen": {o["ic"]: level_of(o["vis"], o["base"], cfg) for o in use if o["base"] is not None or level_of(o["vis"], None, cfg) > 0},
     }
     return res
 
@@ -225,5 +230,6 @@ def obs_trend(metars, cfg, now_ts):
         past = [o for o in lst if 90 <= (cur["t"] - o["t"]).total_seconds() / 60 <= 210]
         if past:
             p = min(past, key=lambda o: abs((cur["t"] - o["t"]).total_seconds() / 60 - 120))
-            gains.append(level_of(p["vis"], p["base"], cfg) - level_of(cur["vis"], cur["base"], cfg))
+            mit_wolken = p["base"] is not None and cur["base"] is not None     # sonst nur die Sicht vergleichen
+            gains.append(level_of(p["vis"], p["base"] if mit_wolken else None, cfg) - level_of(cur["vis"], cur["base"] if mit_wolken else None, cfg))
     return max(gains) if gains else None

@@ -16,7 +16,7 @@ TZ = ZoneInfo("Europe/Berlin")
 
 
 def umgebung_zustand(agg, cfg):
-    if not agg or not agg.get("n"):
+    if not agg or not agg.get("n") or agg.get("stufen") == {}:      # keine Station beurteilbar (nur fehlende Wolkenangaben)
         return None
     if agg.get("n_rot", 0) >= 1 or (agg.get("vis_cap") is not None and agg["vis_cap"] < 2.0):
         return "schlecht"

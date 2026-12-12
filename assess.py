@@ -178,14 +178,18 @@ def station_text(o, cfg):
         word = "Nebel"
     elif o["fog"]:
         word = "Dunst"
-    elif o["base"] < cfg["platzrunde"]["gelb"]["basis_agl_ft"]:
+    elif o["base"] is not None and o["base"] < cfg["platzrunde"]["gelb"]["basis_agl_ft"]:
         word = "tiefe Wolken"
     elif lv >= 1:
         word = "eingeschränkt fliegbar"
+    elif o["base"] is None:
+        word = "Wolken nicht gemeldet"
     else:
         word = "fliegbar"
     parts = []
-    if o["base_agl"] < NONE_FT:
+    if o["base_agl"] is None:
+        parts.append("Wolken nicht gemeldet")
+    elif o["base_agl"] < NONE_FT:
         parts.append(f"Basis {int(o['base_agl'])} ft AGL")
     if o["vis"] is not None:
         parts.append(f"Sicht {o['vis']:.1f} km")
@@ -203,7 +207,7 @@ def comparison(ctx, jetzt):
             continue
         lv, word, txt = station_text(o, cfg)
         umg.append({"ic": o["ic"], "name": o["name"], "km": o["km"], "stufe": lv, "wort": word, "text": txt, "alter_min": o["age"],
-                    "base_ednh_ft": None if o["base"] >= NONE_FT else o["base"]})
+                    "base_ednh_ft": None if o["base"] is None or o["base"] >= NONE_FT else o["base"]})
     worst = max((u["stufe"] for u in umg), default=None)
     zu = [u for u in umg if u["stufe"] >= 1]
     ed = ["fliegbar", "eingeschränkt fliegbar", "nicht fliegbar", "Nacht"][jetzt["level"]]
@@ -283,7 +287,9 @@ def build(ctx):
     # Deckel = schlechtester naher Platz (konservativ). Gemischte Lage (nur ein Teil schlecht) und keine Evidenz fuer
     # "EDNH zu": hoechstens gelb ("Umgebung eingeschraenkt, EDNH unklar"); eindeutige Lage (>= 75 % rot): voll.
     cap_b0, cap_v0 = agg.get("base_cap"), agg.get("vis_cap")
-    full = (agg["n"] >= 3 and agg["n_rot"] / agg["n"] >= 0.75) or bool(ev["gegen"])
+    # Stationen, die sich beurteilen lassen: ohne Wolkenangabe zaehlt eine Station nur, wenn ihre Sicht schlecht ist
+    nb = len(agg["stufen"])
+    full = (nb >= 3 and agg["n_rot"] / nb >= 0.75) or bool(ev["gegen"])
     gy = cfg["platzrunde"]["gelb"]
     if not full:
         if cap_b0 is not None:
@@ -292,7 +298,7 @@ def build(ctx):
             cap_v0 = max(cap_v0, gy["sicht_km"])
     obs_level = ml.level_of(cap_v0, cap_b0, cfg) if (cap_v0 is not None or cap_b0 is not None) else None
     n_agree = sum(1 for lv in agg["stufen"].values() if obs_level is not None and lv == obs_level)
-    obs_gut = obs_level == 0 and agg["n"] >= 2
+    obs_gut = obs_level == 0 and nb >= 2
 
     extra_caps = {"vis": [], "base": []}
     for kind, val, src in ev["caps"]:
@@ -306,7 +312,7 @@ def build(ctx):
         use_cap_v = max(use_cap_v, ev["vis_floor"])            # Webcam belegt Untergrenze: Deckel steigt nur bis dorthin, nicht darueber
 
     # Anheben (Prognose zu schlecht, Beobachtung belegt Besserung): nur mit >= N uebereinstimmenden Plaetzen UND lokaler Evidenz
-    can_raise = obs_gut and n_agree >= nc["anheben_erlaubt_ab_uebereinstimmung"] and (ev["vis_gate"] or ev["base_gate"] or agg["n"] >= 3) and not ev["gegen"]
+    can_raise = obs_gut and n_agree >= nc["anheben_erlaubt_ab_uebereinstimmung"] and (ev["vis_gate"] or ev["base_gate"] or nb >= 3) and not ev["gegen"]
 
     def p_model(k):
         b = ctx["model"]["base"].get(k)
@@ -316,7 +322,7 @@ def build(ctx):
         return (bd0.p_ge(g["basis_agl_ft"]) if bd0 else 0.0) * (vd0.p_ge(g["sicht_km"]) if vd0 else 0.0)
 
     # Meldet der Platz selbst METAR und ist er offen, ist das der staerkste lokale Beleg: die Prognose darf dann angehoben werden
-    platz_metar = agg["n"] == 1 and agg["ids"] == [cfg["platz"]["icao"]]
+    platz_metar = nb == 1 and agg["ids"] == [cfg["platz"]["icao"]]
     if platz_metar and obs_level == 0 and not ev["gegen"]:
         can_raise = True
     raise_w = (0.9, 0.6, 0.3) if platz_metar else (0.7, 0.4, 0.15)

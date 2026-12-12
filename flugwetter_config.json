@@ -140,10 +140,10 @@
   },
 
   "umkreis": {
-    "_hinweis": "METAR-Umland der Karte je Platzwahl. Favoriten werden immer gezeigt; danach Stationen mit aktuellem METAR im Radius (8 Sektoren N..NW, je Sektor zuerst die naechste) bis max_eintraege. ausgeblendet: Sektoren, die beim Auffuellen fehlen. Unter min_stationen waechst der Radius um schritt_nm bis radius_max_nm.",
-    "standard": { "radius_nm": 45, "radius_max_nm": 90, "schritt_nm": 15, "min_stationen": 4, "max_eintraege": 8, "max_alter_min": 90, "favoriten": [], "ausgeblendet": [] },
+    "_hinweis": "METAR-Umland der Karte je Platzwahl. Favoriten werden immer gezeigt; danach Stationen mit aktuellem METAR im Radius (8 Sektoren N..NW, je Sektor zuerst die naechste) bis max_eintraege. ausgeblendet_grad: Peilbereiche [von, bis] in Grad vom Platz, die beim Auffuellen fehlen (Favoriten bleiben immer). Unter min_stationen waechst der Radius um schritt_nm bis radius_max_nm.",
+    "standard": { "radius_nm": 45, "radius_max_nm": 90, "schritt_nm": 15, "min_stationen": 4, "max_eintraege": 8, "max_alter_min": 90, "favoriten": [], "ausgeblendet_grad": [] },
     "plaetze": {
-      "EDNH": { "favoriten": ["EDJA", "ETSL", "ETHA", "EDMA", "ETHL", "EDNY"], "ausgeblendet": ["NO", "O"] }
+      "EDNH": { "favoriten": ["EDJA", "ETSL", "ETHA", "EDMA", "ETHL", "EDNY"], "ausgeblendet_grad": [[60, 120]] }
     },
     "namen": { "ETHL": "Laupheim", "ETSN": "Neuburg", "ETSI": "Ingolstadt-Manching", "LSZH": "Zürich", "LSZR": "St. Gallen", "LSMD": "Dübendorf" }
   },
@@ -152,11 +152,10 @@
     "raum_nm": { "EDNH": 25 }, "korridor_nm": 5, "bis_fl": 75, "max_radius_nm": 50
   },
   "anzeige": {
-    "_hinweis": "Anzeige 'Chance fliegbar' (Karte): Tendenz = erste gegen letzte Stunde des besten Fensters; Pfeil hoch/runter erst ab tendenz_schwelle_pp Prozentpunkten (Folgetage: Fenster-Chance gegen den Vortag). Bestes Fenster = beste Statusstufe des Tages. chance_deckel_rot: hoechste angezeigte Chance bei Status rot; chance_anzeige_ab: ab dieser Chance steht an komplett roten Tagen eine Zeile.",
+    "_hinweis": "Anzeige 'Chance fliegbar' (Karte): Tendenz heute = erste gegen letzte Stunde des besten Fensters (ganzer Tag gleich: des Tages), Folgetage = Stufe gegen den Vortag, bei gleicher Stufe der Prozentwert; Pfeil hoch/runter erst ab tendenz_schwelle_pp Prozentpunkten. Bestes Fenster = beste Statusstufe des Tages. chance_deckel_rot: hoechste angezeigte Chance bei Status rot.",
     "tendenz_schwelle_pp": 10,
     "chance_gruen_ab": 75,
-    "chance_deckel_rot": 40,
-    "chance_anzeige_ab": 30
+    "chance_deckel_rot": 40
   },
   "gafor": {
     "_hinweis": "Karte: GAFOR gilt als veraltet, wenn der letzte Zeitabschnitt vorbei oder der Abruf aelter als veraltet_min ist.",

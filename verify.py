@@ -45,7 +45,7 @@ def observe(obs, agg, cfg, now):
     use = [o for o in obs if o["in_filter"] and o["age"] <= 60]
     if not use:
         return None
-    ob_base = ml.worst2([(min(o["base"], 5000), o["km"], o["gewicht"]) for o in use])
+    ob_base = ml.worst2([(min(o["base"], 5000), o["km"], o["gewicht"]) for o in use if o["base"] is not None])
     vs = [(o["vis"], o["km"], o["gewicht"]) for o in use if o["vis"] is not None]
     ob_vis = ml.worst2(vs) if vs else None
     spreads = [o["temp"] - o["dew"] for o in use if o.get("temp") is not None and o.get("dew") is not None]
@@ -188,7 +188,8 @@ def model_compare(out_dir, cfg, obs, agg, cmp_now, now):
         vs = [min(o["vis"], 10.0) for o in use if o["vis"] is not None]
         sp = [o["temp"] - o["dew"] for o in use if o.get("temp") is not None and o.get("dew") is not None]
         ws = [o["wspd"] for o in use if o.get("wspd") is not None]
-        lowcloud = statistics.mean(1.0 if o["base"] < 3000 else 0.0 for o in use)
+        tief = [1.0 if o["base"] < 3000 else 0.0 for o in use if o["base"] is not None]
+        lowcloud = statistics.mean(tief) if tief else None
         ob = [statistics.mean(vs) if vs else None, lowcloud, statistics.mean(sp) if sp else None, statistics.mean(ws) if ws else None]
         for lead, ms in (prog.get(T) or {}).items():
             for m, pv in ms.items():

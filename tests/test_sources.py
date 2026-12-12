@@ -212,3 +212,45 @@ def test_untergrenze_hebt_deckel_nur_bis_zur_untergrenze():
     mit = assess.build(fx.make_ctx(now, allfog, n=4, extra={"webcam": wc}))
     assert base["jetzt"]["level"] == 2                                          # alle Nachbarn Nebel -> rot
     assert mit["jetzt"]["deckel_sicht_km"] <= 3.2 and mit["jetzt"]["level"] != 0   # nie Gruen durch die Untergrenze allein
+
+
+def test_metar_ohne_wolkenangabe_ist_nicht_wolkenlos():
+    import learn
+    import metarlib as ml
+    import rating as rt
+    from fwconfig import NONE_FT
+    cfg = CFG
+    now = 1_800_000_000
+    def roh(ic, raw, clouds=(), alt_min=10, **kw):
+        return {"icaoId": ic, "obsTime": now - alt_min * 60, "rawOb": raw, "visib": "6+", "clouds": list(clouds), **kw}
+    def obs(*a, **kw):
+        return ml.normalize_metar(roh(*a, **kw), cfg, now)
+    kopf = "METAR {} 120720Z AUTO 26010KT 9999 "
+    ohne = obs("ETSL", kopf.format("ETSL") + "// ////// 01/M02 Q1019 ///")
+    hoehe_fehlt = obs("ETHA", kopf.format("ETHA") + "BKN/// 01/M02 Q1019", [{"cover": "BKN", "base": None}])
+    teil = obs("EDMA", kopf.format("EDMA") + "//////CB OVC008 01/M02 Q1019", [{"cover": "OVC", "base": 800}])
+    assert ohne["base"] is None and ohne["base_agl"] is None and hoehe_fehlt["base"] is None
+    assert teil["base_agl"] == 800
+    for angabe in ("NCD", "NSC", "SKC"):                                      # gueltige Angaben: keine Wolkenuntergrenze
+        assert obs("EDJA", kopf.format("EDJA") + angabe + " 01/M02 Q1019")["base"] == NONE_FT
+    leer = obs("EDJA", kopf.format("EDJA") + "NCD 01/M02 Q1019")
+
+    # Umgebung: Wolken neutral (weder gut noch schlecht), Sicht zaehlt weiter
+    agg = ml.aggregate([ohne, leer], cfg)
+    assert agg["base_min"] == 5000 and agg["n"] == 2 and list(agg["stufen"]) == ["EDJA"] and agg["vis_min"] is not None
+    nur = ml.aggregate([ohne, hoehe_fehlt], cfg)
+    assert nur["base_min"] is None and nur["base_median"] is None and nur["base_worst2"] is None and not nur["stufen"]
+    assert nur["vis_median"] is not None and learn.umgebung_zustand(nur, cfg) is None
+    assert learn.umgebung_zustand(agg, cfg) == "gut"
+    trueb = ml.normalize_metar({**roh("ETSL", kopf.format("ETSL") + "////// 01/M02 Q1019"), "visib": 0.5}, cfg, now)
+    assert list(ml.aggregate([trueb], cfg)["stufen"].values()) == [2]          # schlechte Sicht zaehlt auch ohne Wolken
+
+    # Trend: eine fehlende Wolkenangabe ist keine Besserung
+    tief = roh("ETSL", kopf.format("ETSL") + "OVC003 01/M02 Q1019", [{"cover": "OVC", "base": 300}], alt_min=130)
+    jetzt = roh("ETSL", kopf.format("ETSL") + "////// 01/M02 Q1019", alt_min=10)
+    assert ml.obs_trend([tief, jetzt], cfg, now) == 0
+
+    # Wind zaehlt weiter
+    boeig = obs("ETSL", "METAR ETSL 120720Z AUTO 35020G30KT 9999 // ////// 01/M02 Q1019", wdir=350, wspd=20, wgst=30)
+    assert rt.wind_probs(cfg, 5, 8, 260)[2] == 0
+    assert rt.wind_probs(cfg, 5, 8, 260, obs=[boeig])[2] == 2

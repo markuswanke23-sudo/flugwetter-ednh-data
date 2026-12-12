@@ -192,7 +192,7 @@ def main():
         satellite_log(sat, now)
     except Exception as e:  # noqa: BLE001
         log("Satellit fehlgeschlagen:", e)
-    klarluft = bool(agg["n"] >= 3 and agg["vis_min"] is not None and agg["vis_min"] >= 8.0 and (agg["base_min"] or 0) >= 3000)
+    klarluft = bool(len(agg["stufen"]) >= 3 and agg["vis_min"] is not None and agg["vis_min"] >= 8.0 and (agg["base_min"] or 0) >= 3000)
     wcam = None
     try:
         wcam = webcam.evaluate(CFG, now, OUT, klarluft)
