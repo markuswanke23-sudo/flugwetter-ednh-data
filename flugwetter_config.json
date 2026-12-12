@@ -218,7 +218,7 @@
   "modi": {
     "vfr": {
       "name": "VFR",
-      "platz": { "icao": "EDNH", "name": "Bad Wörishofen", "lat": 48.01, "lon": 10.60, "elev_m": 619, "rwy_kurs": 83, "pisten": ["08", "26"] },
+      "platz": { "icao": "EDNH", "name": "Bad Wörishofen", "lat": 48.0163, "lon": 10.616, "elev_m": 620, "rwy_kurs": 82, "pisten": ["08", "26"] },
       "gruen": { "basis_agl_ft": 1500, "sicht_km": 5.0 },
       "gelb":  { "basis_agl_ft": 1000, "sicht_km": 1.5 },
       "zeit": "tag",

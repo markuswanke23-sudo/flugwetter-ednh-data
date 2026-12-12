@@ -97,3 +97,11 @@ def test_streckenmitten_nur_fuer_weite_ziele_und_ohne_piste():
     c = plaetze.config_for(CFG, m["EDDM"], [])
     assert plaetze.assess.rt.runways(c) == []
     assert plaetze.assess.rt.wind_probs(c, 18, 24, 200)[3] == 0        # ohne Piste zaehlt kein Seitenwind
+
+
+def test_modus_vfr_nutzt_denselben_platz_wie_die_bewertung():
+    """Die Karte liest Pistenrichtung, Hoehe und Lage aus modi.vfr.platz: keine zweite, abweichende Angabe."""
+    import fwconfig
+    cfg = fwconfig.load()
+    for k in ("icao", "lat", "lon", "elev_m", "rwy_kurs", "pisten"):
+        assert cfg["modi"]["vfr"]["platz"][k] == cfg["platz"][k], k
