@@ -285,6 +285,19 @@ def test_tagesstufe_kurze_spitze_zaehlt_nicht():
     f = lambda g, y: {"gruen": {"stunden": g} if g else None, "gelb_oder_besser": {"stunden": y} if y else None}
     assert rt.day_level(f(2, 2), 2) == 0
     assert rt.day_level(f(1, 5), 2) == 1                    # eine gruene Stunde in einem laengeren gelben Abschnitt
-    assert rt.day_level(f(1, 1), 2) == 0                    # nur eine Stunde: sie zaehlt
-    assert rt.day_level(f(0, 1), 2) == 1 and rt.day_level(f(0, 0), 2) == 2
+    assert rt.day_level(f(1, 1), 2) == 2                    # nur eine Stunde: lohnt nicht
+    assert rt.day_level(f(0, 1), 2) == 2 and rt.day_level(f(0, 0), 2) == 2
     assert rt.day_level(f(2, 6), 3) == 1                    # Mindestlaenge kommt aus der Konfiguration
+
+
+def test_nebel_in_der_vorhersage_macht_die_stunde_nicht_fliegbar():
+    assert rt.nebel_code(CFG, {"wc": 45}) == 45 and rt.nebel_code(CFG, {"wc": 48}) == 48
+    assert rt.nebel_code(CFG, {"wc": 3}) is None and rt.nebel_code(CFG, {}) is None
+    r = _stunde(rt.wind_probs(CFG, 5, 8, 263, None))
+    assert r["level"] == 0
+    base = rt.Dist.from_samples([3500] * 9, CFG["klassen"]["basis_ft"])
+    vis = rt.Dist(CAL_EDGES, [0, 0, 0, 0, 0, 1.0])
+    n = rt.rate_hour(CFG, {"t": datetime(2026, 12, 12, 12, tzinfo=timezone.utc), "lead": 20, "base": base, "vis": vis,
+                           "wind": rt.wind_probs(CFG, 5, 8, 263, None), "nds": {"wc": 45}, "night": "tag", "konflikt": [], "blocker": []})
+    assert n["level"] == 2 and n["p_gruen"] == 0 and n["p_nicht_rot"] <= 0.3
+    assert any("Nebel in der Vorhersage" in (g["text"] if isinstance(g, dict) else g) for g in n["grund"])

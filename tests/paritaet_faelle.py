@@ -61,7 +61,7 @@ def stunde(r, i, rwy):
     if r.random() < 0.8:
         nds["pp"] = r.choice([0, 10, 20, 20.5, 21, 30, 55, 60, 61, 90])
         nds["mm"] = r.choice([0, 0, 0.05, 0.4, 0.95, 1.0, 2.45])
-        nds["wc"] = r.choice([0, 3, 61, 80, 95, 96])
+        nds["wc"] = r.choice([0, 3, 45, 48, 61, 80, 95, 96])
         nds["cape"] = r.choice([0, 100, 499.5, 500, 1200])
     if r.random() < 0.03:
         nds["ts"] = "+TSRA"

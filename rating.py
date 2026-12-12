@@ -254,6 +254,13 @@ def niederschlag(cfg, r):
     return stufe, [{"art": a, "stufe": s, "text": t} for s, a, t in g if s == stufe]
 
 
+def nebel_code(cfg, r):
+    """Wettercode der Vorhersage, wenn er Nebel bedeutet (45, 48), sonst None."""
+    n = cfg["platzrunde"].get("nebel")
+    wc = (r or {}).get("wc")
+    return int(wc) if n and wc is not None and int(wc) in n["wettercodes"] else None
+
+
 # ------------------------------------------------------------------ Eingaben einer Stunde (auch fuer den Browser)
 def _pack_dist(d):
     if d is None:
@@ -360,8 +367,14 @@ def bewerten(cfg, e, wind_fertig=None):
     info = wind[5] if wind and len(wind) > 5 else None
     stufe_nds, gruende_nds = niederschlag(cfg, e.get("r"))
     p_green, p_nr = p_green * (stufe_nds == 0), p_nr * (stufe_nds <= 1)
+    nebel = nebel_code(cfg, e.get("r"))
+    if nebel is not None:                                  # Modell meldet Nebel: Sicht unter jedem Minimum, Rest-Unsicherheit bleibt
+        p_green, p_nr = 0.0, min(p_nr, cfg["platzrunde"]["nebel"]["p_nicht_rot_max"])
     s_green = prod(pbg, pvg, None if stufe_wind is None else float(stufe_wind == 0), float(stufe_nds == 0))
     s_nr = prod(pbn, pvn, None if stufe_wind is None else float(stufe_wind <= 1), float(stufe_nds <= 1))
+
+    if nebel is not None:
+        s_green, s_nr = 0.0, 0.0
 
     night = h["night"]
     unknown = []
@@ -420,6 +433,8 @@ def bewerten(cfg, e, wind_fertig=None):
         if night == "teil":
             gruende.append({"art": "nacht", "stufe": 1, "text": "Teilstunde (Dämmerung: BCMT/ECET innerhalb der Stunde)"})
         gruende.extend(gruende_nds)
+        if nebel is not None:
+            gruende.append({"art": "sicht", "stufe": 2, "text": f"Nebel in der Vorhersage (Wettercode {nebel})"})
         if level == 0 and gruende:
             level = 1
         elif level == 0 and night == "teil":
@@ -556,10 +571,10 @@ def compute_windows(hours, now, cfg, active_states=("tag",)):
 
 def day_level(w, min_h=2):
     """Tagesstufe = Stufe des besten Fensters (wie fwutil.bestesFenster): gruener Abschnitt ab min_h Stunden, sonst
-    nicht-roter Abschnitt ab min_h, sonst die beste einzelne Stunde."""
+    nicht-roter Abschnitt ab min_h, sonst rot (ein kuerzeres Fenster lohnt nicht)."""
     g, y = w["gruen"], w["gelb_oder_besser"]
     if g and g["stunden"] >= min_h:
         return 0
     if y and y["stunden"] >= min_h:
         return 1
-    return 0 if g else 1 if y else 2
+    return 2

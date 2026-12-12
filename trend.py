@@ -6,17 +6,15 @@ Verglichen werden nur Aufnahmen derselben Regelversion (regelversion.py): sonst 
 Gemerkt und verglichen werden die Werte OHNE ECMWF-Ensemble ("oe", falls es etwas aendert): es zaehlt erst ab morgen, sonst
 wechselte dieselbe Stunde allein durch den Tageswechsel die Stufe.
 Jede Stunde der neuen Ausgabe bekommt "vor": [Stufe, p_gruen, p_nicht_rot] aus der Vergleichsaufnahme: die juengste,
-die mindestens REF_H alt ist, sonst die aelteste von gestern (Ortszeit, mindestens MIN_H alt). Reicht sie nicht bis zur
-Stunde (letzter Vorhersagetag), zaehlt die naechstjuengere von gestern. Ohne Aufnahme von gestern kein Vergleich."""
+die mindestens REF_H alt ist, sonst die aelteste, die mindestens MIN_H alt ist. Reicht sie nicht bis zur Stunde (letzter
+Vorhersagetag), zaehlt die naechstjuengere, die mindestens MIN_H alt ist. Ohne so alte Aufnahme kein Vergleich."""
 import json
 import os
 from datetime import datetime, timedelta, timezone
-from zoneinfo import ZoneInfo
 
 DATEI = "trend_log.json"
 ABSTAND_H, REF_H, MIN_H, BEHALTEN_H = 3, 24, 6, 30
 _FMT = "%Y-%m-%dT%H:%MZ"
-_ORT = ZoneInfo("Europe/Berlin")
 
 
 def _zeit(s):
@@ -54,16 +52,11 @@ def save(out_dir, log):
     os.replace(tmp, os.path.join(out_dir, DATEI))
 
 
-def _gestern(aufnahme, now):
-    """Aufnahme vom Vortag (Ortszeit) oder aelter und mindestens MIN_H alt."""
-    return _alter_h(aufnahme, now) >= MIN_H and _zeit(aufnahme["t"]).astimezone(_ORT).date() < now.astimezone(_ORT).date()
-
-
 def referenz(aufnahmen, now):
     alt = [a for a in aufnahmen if _alter_h(a, now) >= REF_H]
     if alt:
         return alt[-1]
-    return next((a for a in aufnahmen if _gestern(a, now)), None)
+    return next((a for a in aufnahmen if _alter_h(a, now) >= MIN_H), None)
 
 
 def merken(aufnahmen, stunden, now, regeln=None):
@@ -84,7 +77,7 @@ def anwenden(log, key, stunden, now, regeln=None):
     ref = referenz(gleiche, now)
     if ref:
         # reicht die Vergleichsausgabe nicht so weit (letzter Vorhersagetag), zaehlt je Stunde die naechstjuengere von gestern
-        juenger = [a for a in gleiche if _zeit(a["t"]) > _zeit(ref["t"]) and _gestern(a, now)]
+        juenger = [a for a in gleiche if _zeit(a["t"]) > _zeit(ref["t"]) and _alter_h(a, now) >= MIN_H]
         frueher = {}
         for a in [ref, *juenger]:
             ab = _zeit(a["ab"])

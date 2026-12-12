@@ -405,6 +405,8 @@ def build(ctx):
             wind = {"w": om.get("wind_speed_10m"), "g": om.get("wind_gusts_10m"), "d": om.get("wind_direction_10m"), "ens": (ctx.get("ens") or {}).get(k),
                     "obs": [o for o in obs if o.get("in_filter")] if lead <= 1 else None, "zaehlt": day > now.astimezone(BERLIN).date()}
         nds = niederschlag_stunde(ctx.get("om") or {}, t)
+        if lead <= 1 and ev["vis_gate"] and rt.nebel_code(cfg, nds) is not None:     # jetzt belegt gute Sicht schlaegt den Modell-Nebel
+            del nds["wc"]
         if lead == 0:
             wx = sorted({o["wx"] for o in obs if o.get("in_filter") and o.get("wx") and ml.TS_FZ_RE.search(o["wx"]) and o["ic"] == cfg["platz"]["icao"]}
                         or {o["wx"] for o in obs if o.get("in_filter") and o.get("wx") and ml.TS_FZ_RE.search(o["wx"])})

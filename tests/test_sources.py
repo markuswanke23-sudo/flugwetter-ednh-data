@@ -1,7 +1,7 @@
 """Quellenmodule: Webcam-Merkmale, Koschmieder, Satelliten-Pixel, DWD-SYNOP-Parser."""
 import io
 import json
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import numpy as np
 import pytest
@@ -88,7 +88,12 @@ def test_webcam_eingefrorenes_bild(tmp_path):
     hist = json.loads((tmp_path / "webcam_features.json").read_text())
     hist[-1]["sha"] = hashlib.sha1(buf.getvalue()).hexdigest()[:12]
     (tmp_path / "webcam_features.json").write_text(json.dumps(hist))
-    r = webcam.evaluate(CFG, NOON, str(tmp_path), False, fetch_image=lambda wc: (buf.getvalue(), NOON))
+    jetzt = NOON + timedelta(minutes=5)                     # zwei Laeufe kurz hintereinander: dasselbe Bild ist normal
+    r = webcam.evaluate(CFG, jetzt, str(tmp_path), False, fetch_image=lambda wc: (buf.getvalue(), jetzt))
+    assert "unveraendert" not in r.get("hinweis", "") and r["alter_min"] == 0
+    assert len(json.loads((tmp_path / "webcam_features.json").read_text())) == len(hist)          # nicht doppelt gemerkt
+    spaet = NOON + timedelta(minutes=45)                    # seit 45 min unveraendert: Kamera haengt
+    r = webcam.evaluate(CFG, spaet, str(tmp_path), False, fetch_image=lambda wc: (buf.getvalue(), spaet))
     assert "unveraendert" in r["hinweis"]
 
 

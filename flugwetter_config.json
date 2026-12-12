@@ -13,6 +13,7 @@
     "vom_fluglehrer_bestaetigt": false,
     "gruen": { "basis_agl_ft": 1500, "sicht_km": 5.0 },
     "gelb":  { "basis_agl_ft": 1000, "sicht_km": 1.5 },
+    "nebel": { "_hinweis": "Meldet die Vorhersage Nebel (Wettercode), ist die Stunde nicht fliegbar.", "wettercodes": [45, 48], "p_nicht_rot_max": 0.3 },
     "wind": { "seitenwind_gut_kt": 10, "seitenwind_kt": 15, "boeen_gut_kt": 20, "boeen_kt": 25, "spanne_gut_kt": 8, "spanne_kt": 12, "ensemble_anteil_status": 0.5, "abwertung_faktor": 1.0, "hinweis_ab_anteil": 0.2, "ensemble_max_alter_h": 12 },
     "niederschlag": { "_hinweis": "STARTWERTE, noch zu bestaetigen. Wahrscheinlichkeit bis gut_bis_pct gut, bis eingeschraenkt_bis_pct eingeschraenkt, darueber nicht fliegbar; Menge ab rot_ab_mm_h nicht fliegbar; Gewitter (Wettercode 95-99 oder CAPE ab gewitter_cape_ab_jkg bei Niederschlag ab gewitter_cape_ab_pct %) nicht fliegbar.",
       "gut_bis_pct": 20, "eingeschraenkt_bis_pct": 60, "rot_ab_mm_h": 1.0, "gewitter_wettercode_ab": 95, "gewitter_wettercode_bis": 99, "gewitter_cape_ab_jkg": 500, "gewitter_cape_ab_pct": 30 },
@@ -84,6 +85,7 @@
     "sicht_anstieg_km_pro_h": 1.0,
     "sicht_anstieg_aufloesung_km_pro_h": 2.0,
     "max_stunden": 12,
+    "deckel_nah_km": 40,
     "anheben_erlaubt_ab_uebereinstimmung": 2,
     "glaettung": "min_nachbar"
   },
@@ -162,10 +164,6 @@
     "nebel_spread_k": 3,
     "nebel_wind_kt": 8,
     "chance_deckel_rot": 40
-  },
-  "gafor": {
-    "_hinweis": "Karte: GAFOR gilt als veraltet, wenn der letzte Zeitabschnitt vorbei oder der Abruf aelter als veraltet_min ist.",
-    "veraltet_min": 60
   },
   "vorschau": {
     "_hinweis": "Umland-Vorschau der Karte: ein TAF gilt nur innerhalb seiner Gueltigkeit und hoechstens taf_max_alter_h nach Ausgabe, sonst Modell.",

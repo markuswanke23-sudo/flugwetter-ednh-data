@@ -37,7 +37,7 @@ def test_fehlende_stunden_und_naechte():
     alt[1].update(level=3, p_nicht_rot=None, p_gruen=None)        # Nacht: kein Vergleichswert
     trend.anwenden(log, "X", alt, JETZT)
     neu = stunden(JETZT + timedelta(hours=10), n=5)
-    assert trend.anwenden(dict(X=list(log["X"])), "X", stunden(JETZT + timedelta(hours=10)), JETZT + timedelta(hours=7)) is None   # von heute zaehlt nicht
+    assert trend.anwenden(dict(X=list(log["X"])), "X", stunden(JETZT + timedelta(hours=10)), JETZT + timedelta(hours=5)) is None   # juenger als MIN_H
     stand = trend.anwenden(log, "X", neu, JETZT + timedelta(hours=17))            # naechster Tag, noch keine 24 h
     assert stand == "2026-12-12T08:00Z"
     assert ["vor" in h for h in neu] == [True, False, True, False, False]

@@ -336,7 +336,7 @@ def main():
         "stunden": hours_legacy,
         "bewertung": {"version": 2, "regel_version": ctx["regeln"], "erzeugt": iso(now), "vom_fluglehrer_zu_bestaetigen": not CFG["platzrunde"]["vom_fluglehrer_bestaetigt"],
                       "schwellen": {"platzrunde": CFG["platzrunde"], "stufen": CFG["stufen"], "platz": CFG["platz"], "klassen": CFG["klassen"], "fenster": CFG["fenster"], "dichtehoehe": CFG["dichtehoehe"],
-                                    "modi": CFG.get("modi"), "anzeige": CFG.get("anzeige"), "umkreis": CFG.get("umkreis"), "notam": CFG.get("notam"), "gafor": CFG.get("gafor"), "vorschau": CFG.get("vorschau"),
+                                    "modi": CFG.get("modi"), "anzeige": CFG.get("anzeige"), "umkreis": CFG.get("umkreis"), "notam": CFG.get("notam"), "vorschau": CFG.get("vorschau"),
                                     "betrieb": {k: CFG["betrieb"][k] for k in ("alter_hinweis_min", "alter_warn_min", "alter_veraltet_min", "ha_info_min")}},
                       "verifikation": {k: (verif or {}).get(k) for k in ("kennzahlen", "modellvergleich")}, "heartbeat": hb, **bew},
     }

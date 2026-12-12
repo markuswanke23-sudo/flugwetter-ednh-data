@@ -3,6 +3,7 @@ from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 import assess
+import metarlib as ml
 import fixtures as fx
 from fixtures import CFG, CLEAR_DAY, NOW, make_ctx, m
 from fwutil import floor_hour, iso
@@ -289,3 +290,13 @@ def test_ensemble_zaehlt_erst_ab_morgen():
             assert y["level"] == 2 and y["p_nicht_rot"] < (x["p_nicht_rot"] or 1)
             morgen_geprueft += 1
     assert morgen_geprueft
+
+
+def test_deckel_einzelner_ferner_platz_zieht_nicht_allein_herunter():
+    d = ml.basis_deckel
+    nah, fern = 27.0, 53.0
+    assert d([(1000, fern, 1), (5000, nah, 1), (2000, fern, 1)], 40) == 2000      # Augsburg allein tief: zaehlt nicht
+    assert d([(1000, fern, 1), (1200, fern, 1), (5000, nah, 1)], 40) == 1200      # zwei Plaetze melden tief: gilt
+    assert d([(1000, nah, 1), (5000, fern, 1)], 40) == 1000                       # naher Platz: gilt allein
+    assert d([(800, fern, 1)], 40) == 800 and d([], 40) is None                   # einzige Meldung zaehlt
+    assert d([(1000, fern, 1), (5000, nah, 1)], None) == 1000

@@ -138,14 +138,18 @@ def evaluate(cfg, now, outdir, klarluft, fetch_image=None):
     res = {**base, "tag": True, "alter_min": age, "merkmale": f, "blauer_himmel": blue_sky(f)}
     if f["himmel_hell"] < wc["tag_helligkeit_min"]:
         return {**res, "hinweis": "Bild zu dunkel", "tag": False}
-    if hist and hist[-1].get("sha") == digest:
+    # Dasselbe Bild in zwei Laeufen kurz hintereinander ist normal (die Kamera liefert nur alle paar Minuten): erst wenn es
+    # laenger als max_alter_min unveraendert ist, gilt die Kamera als eingefroren. hist haelt die erste Sichtung.
+    doppelt = bool(hist) and hist[-1].get("sha") == digest
+    if doppelt and (iso(now - timedelta(minutes=wc.get("max_alter_min", 30))) > hist[-1]["t"]):
         return {**res, "hinweis": "Bild unveraendert seit letzter Aufnahme (Kamera eingefroren?)", "alter_min": 999}
     if age is not None and age > wc.get("max_alter_min", 30):
         return {**res, "hinweis": f"Bild {age} min alt"}
     binkey = sun_bin(el)
     entry = {"t": iso(now), "bin": binkey, "sha": digest, "klarluft": bool(klarluft), **{k: v for k, v in f.items() if k.startswith("kante_")},
              "himmel_blau": f.get("himmel_blau")}
-    hist.append(entry)
+    if not doppelt:
+        hist.append(entry)
     cut = iso(now - timedelta(days=wc.get("merkmale_aufbewahren_tage", 21)))
     hist = [h for h in hist if h["t"] >= cut]
     _examples(cfg, now, outdir, img)
