@@ -1,0 +1,60 @@
+"""Abgleich mit der Vorhersage von gestern (pipeline/trend.py): Vergleichswert "vor" je Stunde."""
+from datetime import datetime, timedelta, timezone
+
+import trend
+
+JETZT = datetime(2026, 12, 12, 8, 0, tzinfo=timezone.utc)
+
+
+def stunden(now, level=0, pg=0.8, pn=0.95, n=6):
+    return [{"t": (now + timedelta(hours=i)).strftime("%Y-%m-%dT%H:00Z"), "level": level, "p_gruen": pg, "p_nicht_rot": pn} for i in range(n)]
+
+
+def test_ohne_fruehere_vorhersage_kein_vergleich():
+    log = {}
+    h = stunden(JETZT)
+    assert trend.anwenden(log, "EDNH:vfr", h, JETZT) is None
+    assert "vor" not in h[0] and len(log["EDNH:vfr"]) == 1
+    h = stunden(JETZT + timedelta(hours=2))                       # zu jung fuer einen Vergleich, keine neue Aufnahme
+    assert trend.anwenden(log, "EDNH:vfr", h, JETZT + timedelta(hours=2)) is None and len(log["EDNH:vfr"]) == 1
+
+
+def test_vergleich_mit_der_aufnahme_von_gestern():
+    log = {}
+    start = JETZT
+    for k in range(0, 33, 3):                                     # Vorhersage fuer dieselben Stunden, wird ab +9 h schlechter
+        now = start + timedelta(hours=k)
+        h = stunden(start + timedelta(hours=40), level=0 if k < 9 else 1, pg=0.8 if k < 9 else 0.2)
+        stand = trend.anwenden(log, "X", h, now)
+    assert stand == (start + timedelta(hours=6)).strftime("%Y-%m-%dT%H:%MZ")     # juengste, die mindestens 24 h alt ist
+    assert h[0]["vor"] == [0, 0.8, 0.95] and h[0]["level"] == 1
+    assert all(trend._alter_h(a, now) <= trend.BEHALTEN_H for a in log["X"])
+
+
+def test_fehlende_stunden_und_naechte():
+    log = {}
+    alt = stunden(JETZT + timedelta(hours=10), n=3)
+    alt[1].update(level=3, p_nicht_rot=None, p_gruen=None)        # Nacht: kein Vergleichswert
+    trend.anwenden(log, "X", alt, JETZT)
+    neu = stunden(JETZT + timedelta(hours=10), n=5)
+    assert trend.anwenden(dict(X=list(log["X"])), "X", stunden(JETZT + timedelta(hours=10)), JETZT + timedelta(hours=7)) is None   # von heute zaehlt nicht
+    stand = trend.anwenden(log, "X", neu, JETZT + timedelta(hours=17))            # naechster Tag, noch keine 24 h
+    assert stand == "2026-12-12T08:00Z"
+    assert ["vor" in h for h in neu] == [True, False, True, False, False]
+
+
+def test_letzter_tag_nimmt_die_naechstjuengere_aufnahme():
+    log = {}
+    trend.anwenden(log, "X", stunden(JETZT, n=30), JETZT)                                    # reicht nur 30 h
+    trend.anwenden(log, "X", stunden(JETZT, level=1, n=60), JETZT + timedelta(hours=6))      # reicht weiter, noch am selben Tag
+    neu = stunden(JETZT + timedelta(hours=28), level=2, n=4)
+    stand = trend.anwenden(log, "X", neu, JETZT + timedelta(hours=26))
+    assert stand == "2026-12-12T08:00Z"
+    assert [h["vor"][0] for h in neu] == [0, 0, 1, 1]
+
+
+def test_speichern_und_laden(tmp_path):
+    log = {}
+    trend.anwenden(log, "X", stunden(JETZT), JETZT)
+    trend.save(str(tmp_path), log)
+    assert trend.load(str(tmp_path)) == log and trend.load(str(tmp_path / "fehlt")) == {}

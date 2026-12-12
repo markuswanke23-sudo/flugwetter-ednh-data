@@ -152,7 +152,7 @@
     "raum_nm": { "EDNH": 25 }, "korridor_nm": 5, "bis_fl": 75, "max_radius_nm": 50
   },
   "anzeige": {
-    "_hinweis": "Anzeige 'Chance fliegbar' (Karte): Tendenz heute = erste gegen letzte Stunde des besten Fensters (ganzer Tag gleich: des Tages), Folgetage = Stufe gegen den Vortag, bei gleicher Stufe der Prozentwert; Pfeil hoch/runter erst ab tendenz_schwelle_pp Prozentpunkten. Bestes Fenster = beste Statusstufe des Tages. chance_deckel_rot: hoechste angezeigte Chance bei Status rot.",
+    "_hinweis": "Anzeige 'Chance fliegbar' (Karte): Pfeil = besser/schlechter als vorhergesagt (Vorhersage von gestern, trend.py), bezogen auf das beste Fenster, ohne Fenster den Tag: erst Stufe, dann Stunden in dieser Stufe, dann Prozentwert; Pfeil hoch/runter erst ab tendenz_schwelle_pp Prozentpunkten. Bestes Fenster = beste Statusstufe des Tages. chance_deckel_rot: hoechste angezeigte Chance bei Status rot.",
     "tendenz_schwelle_pp": 10,
     "chance_gruen_ab": 75,
     "chance_deckel_rot": 40

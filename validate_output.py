@@ -17,7 +17,7 @@ from datetime import datetime
 DATA_FILES = [
     "icond2.json", "forecast_log.json", "verification.json", "model_compare.json", "calibration.json",
     "learn_log.json", "satellite_log.json", "feedback.json", "webcam_features.json", "webcam_landmarks.json",
-    "ceiling_compare.json",
+    "ceiling_compare.json", "trend_log.json",
 ]
 MAIN = "icond2.json"
 

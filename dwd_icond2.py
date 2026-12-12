@@ -28,6 +28,7 @@ import omdata
 import plaetze
 import rating as rt
 import satellite
+import trend as trend_log
 import visibility as vis
 import webcam
 from fwutil import floor_hour, iso, parse_iso, sun_elevation
@@ -255,6 +256,13 @@ def main():
     if modi_out:
         bew["modi"] = modi_out
     bew["lernstand"] = lernstand
+    verlauf = trend_log.load(OUT)                  # Vorhersage von gestern: jede Stunde bekommt den Vergleichswert "vor"
+    try:
+        bew["vor_stand"] = trend_log.anwenden(verlauf, f"{CFG['platz']['icao']}:vfr", bew["stunden"], now)
+        ctx["verlauf"] = verlauf
+        trend_log.save(OUT, verlauf)
+    except Exception as e:  # noqa: BLE001
+        log("Vorhersage-Verlauf fehlgeschlagen:", e)
     bew["modelle"] = {"basis": "ICON-D2 bis +48 h, danach ICON-EU", "sicht": vis_quelle}
     flog = jload("forecast_log.json", [])
     try:
@@ -326,6 +334,7 @@ def main():
         edja = ((orte.get("EDJA") or {}).get("bewertung") or {}).get("modi", {}).get("nvfr")
         if edja:                              # NVFR (EDJA) mit den Modelldaten von EDJA statt von EDNH
             doc["bewertung"].setdefault("modi", {})["nvfr"] = edja
+        trend_log.save(OUT, verlauf)
         doc["umland"] = plaetze.umland(CFG, orte, now, places=PLAETZE)      # Modellwerte der METAR-Stationen (Vorschau ohne gueltiges TAF)
         jsave("icond2.json", doc)
     except Exception as e:  # noqa: BLE001
