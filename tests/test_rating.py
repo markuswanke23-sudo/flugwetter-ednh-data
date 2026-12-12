@@ -246,7 +246,7 @@ def test_niederschlagswahrscheinlichkeit_in_drei_stufen(pp, level):
 def test_schauertag_30_prozent_ist_eingeschraenkt_und_nennt_den_niederschlag():
     r = _nds(pp=30, mm=0.2, wc=80, cape=150)
     assert (r["level"], r["grund"][0]["text"]) == (1, "Niederschlag 30 %")
-    assert r["p_gruen"] == 0.0 and r["p_nicht_rot"] == 1.0 and r["niederschlag_pct"] == 30
+    assert r["p_gruen"] == 0.0 and r["p_nicht_rot"] == 0.9 and r["niederschlag_pct"] == 30      # 1 - 0,4 x 30 %
 
 
 def test_menge_ab_1_mm_ist_rot_auch_bei_kleiner_wahrscheinlichkeit():
@@ -300,4 +300,91 @@ def test_nebel_in_der_vorhersage_macht_die_stunde_nicht_fliegbar():
     n = rt.rate_hour(CFG, {"t": datetime(2026, 12, 12, 12, tzinfo=timezone.utc), "lead": 20, "base": base, "vis": vis,
                            "wind": rt.wind_probs(CFG, 5, 8, 263, None), "nds": {"wc": 45}, "night": "tag", "konflikt": [], "blocker": []})
     assert n["level"] == 2 and n["p_gruen"] == 0 and n["p_nicht_rot"] <= 0.3
-    assert any("Nebel in der Vorhersage" in (g["text"] if isinstance(g, dict) else g) for g in n["grund"])
+    assert any("Nebelrisiko hoch (Wettercode 45)" in (g["text"] if isinstance(g, dict) else g) for g in n["grund"])
+
+
+def test_niederschlag_senkt_die_chance_stetig_und_harte_regeln_bleiben_hart():
+    f = lambda **r: rt.niederschlag_faktor(CFG, r, rt.niederschlag(CFG, r)[1])
+    assert f(pp=20) == 1.0 and f(pp=0) == 1.0
+    assert abs(f(pp=25) - 0.9) < 1e-9 and abs(f(pp=50) - 0.8) < 1e-9 and abs(f(pp=80) - 0.68) < 1e-9
+    assert f(pp=10, mm=1.2) == 0.0 and f(pp=30, wc=95) == 0.0 and f(pp=40, cape=900) == 0.0 and f(ts="TSRA") == 0.0
+
+
+def _std(tag, uhr, level, p):
+    return {"t": f"2026-12-{tag:02d}T{uhr:02d}:00Z", "level": level, "p_gruen": p, "p_nicht_rot": p}
+
+
+def test_zeitversatz_zieht_nur_ab_dem_folgetag_und_nur_die_chancen_ab():
+    heute = [_std(12, 10, 0, 1.0), _std(12, 11, 2, 0.0)]
+    morgen = [_std(13, 10, 0, 1.0), _std(13, 11, 2, 0.0), _std(13, 12, 0, 1.0), _std(13, 13, 0, 1.0)]
+    spaet = [_std(15, 10, 0, 1.0), _std(15, 11, 0, 1.0), _std(15, 12, 2, 0.0)]
+    hs = rt.zeitversatz(CFG, heute + morgen + spaet)
+    p = {h["t"][8:13]: (h["level"], h["p_gruen"]) for h in hs}
+    assert p["12T10"] == (0, 1.0)                                          # heute unveraendert
+    assert p["13T10"] == (0, 0.7) and p["13T12"] == (0, 0.7)               # neben der schlechten Stunde: 30 % Abzug
+    assert p["13T13"] == (0, 1.0)                                          # ab morgen nur eine Stunde breit
+    assert p["15T11"] == (0, 0.7) and p["15T10"] == (0, 0.85)              # ab dem dritten Tag zwei Stunden breit
+    assert p["13T11"] == (2, 0.0)
+
+
+def _om(t=2.0, td=1.0, wind=2, t850=None, **mehr):
+    return {"temperature_2m": t, "dew_point_2m": td, "wind_speed_10m": wind, "temperature_850hPa": t850, **mehr}
+
+
+def test_nebelscore_klassen():
+    import nebel
+    k = lambda om, sicht=20.0, code=None, **kw: nebel.bewerte(CFG, om, sicht, code, **kw)[0]
+    assert k(_om()) == 0                                                   # enger Spread und schwacher Wind allein reichen nicht
+    assert k(_om(), nacht_klar=True, vormittag=True) == 1                  # dazu klare Nacht: erhoeht
+    assert k(_om(t850=5.0), nacht_klar=True, vormittag=True) == 2          # dazu Inversion: hoch
+    assert k(_om(), sicht=3.0) == 2                                        # Spread, Wind, Modellsicht
+    assert k(_om(t=10.0, td=1.0), sicht=20.0) == 0                         # trocken
+    assert k(_om(), code=45) == 2
+    assert k(_om(t=6.0, td=2.0), sicht=20.0, code=45) == 1                 # Code, aber gute Sicht und Spread ab 3 K: nur orange
+    assert k(_om(t=6.0, td=2.0), sicht=3.0, code=48) == 2
+
+
+def test_nebel_haelt_bis_mittag_bei_schwachem_wind():
+    import nebel
+    from datetime import datetime, timezone
+    morgens, mittags = datetime(2026, 12, 13, 9, 0, tzinfo=timezone.utc), datetime(2026, 12, 13, 11, 0, tzinfo=timezone.utc)
+    assert nebel.haelt_an(CFG, _om(), morgens, True)                       # 10 Uhr Ortszeit
+    assert not nebel.haelt_an(CFG, _om(), mittags, True)                   # 12 Uhr
+    assert not nebel.haelt_an(CFG, _om(wind=8), morgens, True) and not nebel.haelt_an(CFG, _om(), morgens, False)
+
+
+def test_nebelklasse_wirkt_auf_stufe_und_chance():
+    r = {k: _nds(pp=0)[k] for k in ("level", "p_gruen")}
+    assert r == {"level": 0, "p_gruen": 1.0}
+    e = _nds(pp=0)["e"]
+    mittel, hoch = rt.bewerten(CFG, {**e, "f": 1, "ft": "Spread 1,0 K"}), rt.bewerten(CFG, {**e, "f": 2})
+    assert (mittel["level"], mittel["p_gruen"]) == (1, 0.5) and mittel["grund"][0]["text"] == "Nebelrisiko erhöht (Spread 1,0 K)"
+    assert hoch["level"] == 2 and hoch["p_nicht_rot"] <= 0.3
+
+
+def test_klasse_direkt_ueber_der_grenze_ist_nie_hundert_prozent():
+    d = rt.Dist.from_samples([1700] * 9, CFG["klassen"]["basis_ft"])
+    assert d.p_ge(1500) == 1.0 and abs(rt.p_ueber(d, 1500, 0.1) - 0.9) < 1e-9
+    assert rt.p_ueber(d, 1000, 0.1) == 1.0                                   # Grenze weiter unten: kein Abschlag
+
+
+def test_basisfehler_zaehlt_nur_messungen_mit_wolkenschicht():
+    import verify
+    o = lambda ic, km, base: {"ic": ic, "in_filter": True, "age": 10, "base": base, "vis": 10.0, "km": km, "gewicht": 1.0, "temp": 1, "dew": 0, "wspd": 3}
+    agg = {"fog": False, "vis_median": 10.0, "n": 3, "ids": []}
+    ohne = verify.observe([o("A", 20, 9999), o("B", 30, 9999)], agg, CFG, None)
+    mit = verify.observe([o("A", 20, 2400), o("B", 30, 9999), o("C", 40, 9999)], agg, CFG, None)
+    assert ohne["base_schicht"] is None and mit["base_schicht"] == 2400 and mit["base"] > 2400
+
+
+def test_zusatzhinweise_vergaser_und_scherung():
+    import hinweise
+    om = lambda t, td, **w: {"temperature_2m": t, "dew_point_2m": td, **w}
+    assert hinweise.vergaser(CFG, om(10, 7)) == "Vergaservereisung: hohes Risiko"
+    assert hinweise.vergaser(CFG, om(10, 2)) == "Vergaservereisung: möglich"
+    assert hinweise.vergaser(CFG, om(10, -5)) is None and hinweise.vergaser(CFG, om(-8, -9)) is None and hinweise.vergaser(CFG, om(25, 22)) is None
+    wind = dict(wind_speed_10m=5, wind_direction_10m=90, wind_speed_850hPa=18, wind_direction_850hPa=270,
+                wind_speed_900hPa=8, wind_direction_900hPa=90)
+    assert hinweise.niveau(CFG, wind) == 850                                  # EDNH: 619 m + 2000 ft = 1229 m
+    assert hinweise.scherung(CFG, om(10, 2, **wind)) == "Windscherung möglich"  # Gegenwind in der Hoehe: 23 kt Unterschied
+    assert hinweise.scherung(CFG, om(10, 2, **{**wind, "wind_direction_850hPa": 90})) is None

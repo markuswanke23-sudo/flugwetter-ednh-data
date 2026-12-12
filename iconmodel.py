@@ -30,6 +30,7 @@ EU_STEPS = list(range(36, 79)) + list(range(81, 121, 3))             # stuendlic
 STEPS = list(range(0, 49))
 LEVELS = list(range(65, 39, -1))                                     # Schichten 65 (unten) .. 40 (~8100 ft ueber Grund)
 LAT, LON = 48.01, 10.60
+HOEHEN = None               # Platzhoehen (m) je Platz in der Reihenfolge Hauptplatz + EXTRA; None = Basis ueber Modellgelaende
 EXTRA = []                  # weitere Plaetze [(icao, lat, lon)]: ihre Gitterzellen werden aus denselben GRIB-Dateien mitgelesen
 OUTDIR = "."
 GRID_FILE = "grid_cache.json"
@@ -42,9 +43,11 @@ _sleep = time.sleep         # fuer Tests ersetzbar
 
 
 def configure(cfg, outdir=None, extra=()):
-    global LAT, LON, EXTRA, OUTDIR, GRID_TTL_DAYS, RETRY_PAUSE_S, THREADS
+    global LAT, LON, EXTRA, OUTDIR, GRID_TTL_DAYS, RETRY_PAUSE_S, THREADS, HOEHEN
     LAT, LON = cfg["platz"]["lat"], cfg["platz"]["lon"]
     EXTRA = [(p["icao"], p["lat"], p["lon"]) for p in extra]
+    # Wolkenbasis in ft ueber der Platzhoehe (nicht ueber dem Modellgelaende der Gitterzelle)
+    HOEHEN = [p.get("elev_m") for p in [cfg["platz"], *extra]] if cfg.get("modell", {}).get("basis_bezug") == "platz" else None
     if outdir is not None:
         OUTDIR = outdir
     m = cfg.get("modell", {})
@@ -165,6 +168,22 @@ def _geometry_eu(la, lo):
     return np.concatenate([_core(la, lo, *p) for p in [(None, None)] + [(a, o) for _, a, o in EXTRA]])
 
 
+def boden(hh_ground, c, je_platz):
+    """Bezugshoehe (m) der Zelle c: Platzhoehe des zugehoerigen Platzes, sonst das Modellgelaende. je_platz = Zellen je Platz."""
+    k = c // je_platz
+    if HOEHEN and k < len(HOEHEN) and HOEHEN[k] is not None:
+        return HOEHEN[k]
+    return hh_ground[c]
+
+
+def gelaende_text(hh_ground, je_platz):
+    """Unterschied Modellgelaende (Median der 9 Kernzellen) zur Platzhoehe des Hauptplatzes, fuers Laufprotokoll."""
+    if not HOEHEN or HOEHEN[0] is None:
+        return None
+    g = sorted(float(hh_ground[c]) for c in range(9))[4]
+    return f"Modellgelaende {g:.0f} m, Platzhoehe {HOEHEN[0]} m ({g - HOEHEN[0]:+.0f} m); Basis gilt ueber der Platzhoehe"
+
+
 def has_points(model):
     """True, wenn der (zwischengespeicherte) Modellstand alle weiteren Plaetze enthaelt."""
     return not EXTRA or bool(model and all(ic in model[0].get("plaetze", {}) for ic, _, _ in EXTRA))
@@ -195,14 +214,14 @@ def grid_cells(base=None):
     return _core(la, lo), _ring(la, lo)
 
 
-def _scan(levels, step, clc, hh, hh_ground, c):
+def _scan(levels, step, clc, hh, hh_ground, c, je_platz=13):
     """Basis (ft AGL) am Punkt c; NONE_FT = keine Schicht >= 50 %; None = unbekannt (Schicht fehlt unterhalb der Basis)."""
     for l in levels:                        # von unten nach oben
         v = clc[(l, step)]
         if v is None:
             return None
         if v[c] >= 50.0:
-            return max(0, int(round((hh[l + 1][c] - hh_ground[c]) * M2FT / 100.0)) * 100)
+            return max(0, int(round((hh[l + 1][c] - boden(hh_ground, c, je_platz)) * M2FT / 100.0)) * 100)
     return NONE_FT
 
 
@@ -387,11 +406,13 @@ def compute_model(run):
     cells, hh, clc, extra = _load_fields("d2", BASE, run, LEVELS, STEPS, list(range(66, LEVELS[-1] - 1, -1)), _geometry_d2)
     out = []
     for s in STEPS:
-        sc = [_scan(LEVELS, s, clc, hh, hh[66], c) for c in range(13 * (1 + len(EXTRA)))]
+        sc = [_scan(LEVELS, s, clc, hh, hh[66], c, 13) for c in range(13 * (1 + len(EXTRA)))]
         e = {"cells": sc[:9], "ring": sc[9:13], "cl_low": extra.get(("CLCL", s)), "cl_tot": extra.get(("CLCT", s))}
         if EXTRA:
             e["plaetze"] = {ic: sc[13 * (k + 1):13 * (k + 2)] for k, (ic, _, _) in enumerate(EXTRA)}
         out.append(e)
+    if gelaende_text(hh[66], 13):
+        net.log("ICON-D2:", gelaende_text(hh[66], 13))
     return out
 
 
@@ -410,7 +431,7 @@ def compute_model_eu(run):
     cells, hh, clc, extra = _load_fields("eu", BASE_EU, run, EU_LEVELS, EU_STEPS, list(range(75, EU_LEVELS[-1] - 1, -1)), _geometry_eu)
     out = []
     for s in EU_STEPS:
-        sc = [_scan(EU_LEVELS, s, clc, hh, hh[75], c) for c in range(9 * (1 + len(EXTRA)))]
+        sc = [_scan(EU_LEVELS, s, clc, hh, hh[75], c, 9) for c in range(9 * (1 + len(EXTRA)))]
         e = {"s": s, "cells": sc[:9], "cl_low": extra.get(("CLCL", s)), "cl_tot": extra.get(("CLCT", s))}
         if EXTRA:
             e["plaetze"] = {ic: sc[9 * (k + 1):9 * (k + 2)] for k, (ic, _, _) in enumerate(EXTRA)}
@@ -441,7 +462,7 @@ def ceiling_shadow(run, model, steps=STEPS):
     if not e or not e.get("cells") or "66" not in e.get("hhl", {}):
         return None
     cells = np.array(e["cells"][:9])
-    ground = e["hhl"]["66"][:9]
+    ground = [boden(e["hhl"]["66"], c, 13) for c in range(9)]
     n = e["n"]
 
     def one(s):

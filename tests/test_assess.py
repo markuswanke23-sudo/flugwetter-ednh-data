@@ -13,31 +13,49 @@ def levels(res, n=8):
     return [h["level"] for h in res["stunden"][:n]]
 
 
-def test_heute_alle_vier_plaetze_ovc_br_nicht_gruen():
-    """OVC002-005 + BR an allen vier Nachbarplaetzen; Modell sagt faelschlich 'keine Basis' und Sicht >10 km (heutiger Fall)."""
-    res = assess.build(make_ctx(NOW))
-    assert res["jetzt"]["level"] != 0
-    assert res["jetzt"]["level"] == 2                       # alle Plaetze rot -> rot, nicht nur gelb
-    # Deckel haelt mehrere Stunden, ein Sprung auf Gruen in der ersten Stunde ist ausgeschlossen
-    assert all(h["level"] != 0 for h in res["stunden"][:4])
-    assert res["deckel"]["basis_ft"] is not None and res["deckel"]["basis_ft"] < 500
-
-
-def test_deckel_steigt_nur_allmaehlich():
-    res = assess.build(make_ctx(NOW, n=16))
-    p = [h["p_gruen"] for h in res["stunden"][:12] if h["nacht"] == "tag"]
-    assert p == sorted(p)                                   # nie sprunghaft fallend, steigt monoton
-    first_green = next((h["lead_h"] for h in res["stunden"] if h["level"] == 0), None)
-    assert first_green is None or first_green >= 4          # nicht vor Haltezeit + Rampe
-
-
-def test_wuechter_greift_auch_wenn_modell_jetzt_schon_zu_gut_ist():
-    """Review Nr. 1/2: Modell jetzt ueber 1000 ft -> der alte Waechter deckelte nichts. Jetzt: Deckel immer aktiv."""
-    ctx = make_ctx(NOW, base_ft=2500)
+def test_nachbarn_aendern_die_stufe_nicht_sondern_geben_einen_hinweis():
+    """Fall 08.12.: OVC002-005 + BR an vier Nachbarplaetzen, Modell am Platz sagt 'keine Basis'. Die Stufe folgt dem Modell am Platz;
+    der Hinweis nennt die schlecht meldenden Plaetze (Wind ruhig: alle Richtungen)."""
+    ctx = make_ctx(NOW)
+    for k in ctx["om"]:
+        ctx["om"][k]["wind_speed_10m"] = 2
+        ctx["om"][k]["dew_point_2m"] = -8                   # trocken: kein Nebelrisiko am Platz
     res = assess.build(ctx)
-    assert res["jetzt"]["level"] == 2
-    assert res["stunden"][1]["level"] == 2
+    assert res["jetzt"]["level"] == 0
+    assert res["umland_hinweis"]["text"].startswith("Umland meldet schlechter: ")
+    assert set(res["umland_hinweis"]["plaetze"]) >= {"EDJA", "EDMA"}
+    assert res["deckel"]["basis_ft"] is None and res["deckel"]["sicht_km"] is None
 
+def test_meldung_am_platz_hat_vorrang_fuer_jetzt_und_naechste_stunde():
+    now = datetime(2026, 12, 8, 10, 50, tzinfo=timezone.utc)
+    cfg = {**CFG, "platz": {**CFG["platz"], "icao": "EDJA", "lat": 47.989, "lon": 10.239, "elev_m": 633}}
+    nebel = [m("EDJA", "1050", 0.4, [("OVC", 200)], "FG", 1, 1)]
+    ctx = make_ctx(now, nebel, n=6)
+    ctx["cfg"] = cfg
+    ctx["obs"] = ml.latest_per_station(nebel, cfg, now.timestamp())
+    res = assess.build(ctx)
+    assert res["jetzt"]["level"] == 2 and res["stunden"][1]["level"] == 2 and res["stunden"][2]["level"] == 0   # ab +2 h wieder das Modell
+    assert res["deckel"]["basis_ft"] == 200
+
+def test_korrektur_aus_referenzplaetzen_nur_mit_zwei_in_dieselbe_richtung_und_begrenzt():
+    import umland
+    r = lambda ob, mo, v=10.0, mv=10.0: {"basis": ob, "modell_basis": mo, "sicht": v, "modell_sicht": mv}
+    assert umland.korrektur(CFG, [r(1500, 3000), r(2000, 3200)]) == {"basis_ft": -1000, "sicht_km": None}       # Mittel -1350, begrenzt
+    assert umland.korrektur(CFG, [r(2500, 3000), r(2600, 3200), r(3000, 3000)])["basis_ft"] == -600
+    assert umland.korrektur(CFG, [r(1500, 3000)])["basis_ft"] is None                                             # nur ein Platz
+    assert umland.korrektur(CFG, [r(1500, 3000), r(4000, 2000)])["basis_ft"] is None                              # Richtungen uneinig
+    assert umland.korrektur(CFG, [r(1500, 1500, 3.0, 8.0), r(1500, 1500, 4.0, 9.0)])["sicht_km"] == -3.0          # begrenzt
+
+
+def test_korrektur_wirkt_nur_auf_die_ersten_stunden():
+    now = datetime(2026, 12, 8, 10, 50, tzinfo=timezone.utc)
+    tief = [m(ic, "1050", 6.2, [("BKN", 900)], "", 2, -1) for ic in ("EDJA", "ETSL", "ETHL")]
+    ohne = assess.build(make_ctx(now, tief, base_ft=1800, n=8))
+    mit = assess.build(make_ctx(now, tief, base_ft=1800, n=8, extra={"referenz_modell": {ic: {"basis": 2000, "sicht": 10.0} for ic in ("EDJA", "ETSL", "ETHL")}}))
+    assert ohne["jetzt"]["level"] == 0 and mit["jetzt"]["level"] == 2                  # 1800 - 1000 = 800 ft
+    assert mit["stunden"][0]["angepasst"] and "angepasst" not in mit["stunden"][5]
+    assert mit["stunden"][5]["level"] == 0
+    assert any("Umland-Beobachtung angepasst" in t for t in mit["jetzt"]["begruendung"])
 
 def test_beobachtung_gut_modell_nebel_setzt_ein_bleibt_rot():
     """Review Nr. 8: Abendnebel setzt ein (Modell <1 km in +1 h), Beobachtung jetzt 10 km: nie 'zu gut' mischen."""
@@ -90,11 +108,10 @@ def test_veraltete_modelldaten_nie_gruen():
     assert res["jetzt"]["level"] == 1 and res["jetzt"]["sicherheit"] == "unklar"
 
 
-def test_keine_metar_nie_gruen_in_den_ersten_stunden():
+def test_ohne_nachbar_meldungen_zaehlt_das_modell():
     now = datetime(2026, 12, 8, 10, 50, tzinfo=timezone.utc)
     res = assess.build(make_ctx(now, [], n=4))
-    assert res["jetzt"]["level"] == 1
-
+    assert res["jetzt"]["level"] == 0 and res["umland_hinweis"] is None
 
 # ---- "Memmingen Nebel / Bad Woerishofen offen"
 MEM_FOG = [
@@ -103,13 +120,13 @@ MEM_FOG = [
 ]
 
 
-def test_umgebung_nebel_ohne_evidenz_ist_nie_gruen_sondern_gelb_unklar():
+def test_ein_einzelner_schlechter_nachbar_gibt_keinen_hinweis():
     now = datetime(2026, 12, 8, 10, 50, tzinfo=timezone.utc)
-    res = assess.build(make_ctx(now, MEM_FOG, n=6))
-    assert res["jetzt"]["level"] == 1
-    assert res["jetzt"]["sicherheit"] in ("unklar", "wahrscheinlich")
-    assert "eingeschränkt fliegbar (unsicher)" in res["vergleich"]["zeile"] and "Memmingen" in res["vergleich"]["zeile"]
-
+    ctx = make_ctx(now, MEM_FOG, n=6)
+    for k in ctx["om"]:
+        ctx["om"][k]["dew_point_2m"] = -8
+    res = assess.build(ctx)
+    assert res["jetzt"]["level"] == 0 and res["umland_hinweis"] is None
 
 def test_umgebung_nebel_mit_webcam_und_satellit_ist_gruen_mit_begruendung():
     now = datetime(2026, 12, 8, 10, 50, tzinfo=timezone.utc)
@@ -122,15 +139,11 @@ def test_umgebung_nebel_mit_webcam_und_satellit_ist_gruen_mit_begruendung():
     assert res["vergleich"]["zeile"].startswith("Memmingen: Nebel") and res["vergleich"]["zeile"].endswith("fliegbar")
 
 
-def test_nur_webcam_klar_reicht_nicht_fuer_die_basis():
-    """Webcam allein hebt den Sichtdeckel, aber nicht den Basisdeckel (Hochnebel unter 1000 ft waere denkbar)."""
+def test_webcam_klar_belegt_nur_die_sicht_nicht_die_basis():
     now = datetime(2026, 12, 8, 10, 50, tzinfo=timezone.utc)
-    fog = [m("EDJA", "1050", 0.5, [("OVC", 100)], "FG", 1, 1), m("ETSL", "1050", 6.2, [("FEW", 4000)]), m("EDMA", "1050", 6.2, []), m("ETHL", "1050", 6.2, [])]
     webcam = {"tag": True, "sicht_klasse": ">8", "konfidenz": "mittel", "ref_ok": True, "absolut": True, "ziel_km": 8, "alter_min": 4, "blauer_himmel": False}
-    res = assess.build(make_ctx(now, fog, n=6, extra={"webcam": webcam}))
-    assert res["jetzt"]["level"] != 0
+    res = assess.build(make_ctx(now, MEM_FOG, n=6, extra={"webcam": webcam}))
     assert res["deckel"]["sicht_aufgehoben"] and not res["deckel"]["basis_aufgehoben"]
-
 
 def test_webcam_sagt_nebel_obwohl_nachbarn_gut_kein_gruen():
     now = datetime(2026, 12, 8, 10, 50, tzinfo=timezone.utc)
@@ -178,7 +191,7 @@ def test_webcam_relativ_ohne_landmarke_zaehlt_nie_als_beleg():
     webcam = {"tag": True, "ref_ok": True, "absolut": False, "verhaeltnis": 0.95, "alter_min": 3, "blauer_himmel": False}
     res = assess.build(make_ctx(now, MEM_FOG, n=6, extra={"webcam": webcam}))
     ev = res["jetzt"]
-    assert ev["level"] != 0
+    assert not ev["lokal"]["sicht_besser"]
     assert any("Landmarke unbestätigt" in n for n in ev["begruendung"] + ev.get("begruendung_gegen", []) + res["vergleich"].get("hinweise", []))
 
 
@@ -194,7 +207,7 @@ def test_webcam_bild_zu_alt_wird_nicht_benutzt():
     now = datetime(2026, 12, 8, 10, 50, tzinfo=timezone.utc)
     webcam = {"tag": True, "sicht_klasse": ">8", "absolut": True, "ziel_km": 8, "ref_ok": True, "alter_min": 120, "blauer_himmel": True}
     res = assess.build(make_ctx(now, MEM_FOG, n=6, extra={"webcam": webcam}))
-    assert res["jetzt"]["level"] != 0
+    assert not res["jetzt"]["lokal"]["fuer"]
 
 
 def test_stunde_hat_einzelwahrscheinlichkeiten():
@@ -260,7 +273,7 @@ def test_modus_nvfr_nutzt_das_eigene_metar_des_nvfr_platzes():
     mit = assess.build_mode(make_ctx(now, tief + [frei], base_ft=5000, n=6), "nvfr")
     assert mit["deckel"]["basis_ft"] == 4000                     # AGL in EDJA, unveraendert
     ohne = assess.build_mode(make_ctx(now, tief, base_ft=5000, n=6), "nvfr")
-    assert ohne["deckel"]["basis_ft"] < 1500                     # ohne eigene Meldung: Nachbarn
+    assert ohne["deckel"]["basis_ft"] is None                    # ohne eigene Meldung: kein Deckel aus den Nachbarn
 
 
 def test_abgelaufenes_taf_zaehlt_nicht():
@@ -292,25 +305,21 @@ def test_ensemble_zaehlt_erst_ab_morgen():
     assert morgen_geprueft
 
 
-def test_deckel_einzelner_ferner_platz_zieht_nicht_allein_herunter():
-    d = ml.basis_deckel
-    nah, fern = 27.0, 53.0
-    assert d([(1000, fern, 1), (5000, nah, 1), (2000, fern, 1)], 40) == 2000      # Augsburg allein tief: zaehlt nicht
-    assert d([(1000, fern, 1), (1200, fern, 1), (5000, nah, 1)], 40) == 1200      # zwei Plaetze melden tief: gilt
-    assert d([(1000, nah, 1), (5000, fern, 1)], 40) == 1000                       # naher Platz: gilt allein
-    assert d([(800, fern, 1)], 40) == 800 and d([], 40) is None                   # einzige Meldung zaehlt
-    assert d([(1000, fern, 1), (5000, nah, 1)], None) == 1000
+def test_umland_hinweis_nur_aus_luv_oder_nachbarsektor_mit_ankunftszeit():
+    import umland
+    r = lambda name, km, peil, basis=800, sicht=10.0: {"ic": name, "name": name, "km": km, "peilung": peil, "basis": basis, "sicht": sicht, "dunst": False}
+    refs = [r("West", 27, 270), r("Nordwest", 52, 315), r("Ost", 28, 90)]
+    h = umland.hinweis(CFG, refs, 0, 270, 10)
+    assert h["plaetze"] == ["West", "Nordwest"] and h["text"] == "Umland meldet schlechter: West (Luv, ca. 1,5 h), Nordwest"
+    assert umland.hinweis(CFG, refs, 0, 90, 10) is None                          # nur ein Platz im Osten
+    assert umland.hinweis(CFG, refs, 0, None, 1)["plaetze"] == ["West", "Ost", "Nordwest"]      # ohne Wind: alle Richtungen
+    assert umland.hinweis(CFG, refs, 2, 270, 10) is None                          # Platz selbst schon rot
+    assert umland.hinweis(CFG, [r("A", 20, 270, 5000, 4.0), r("B", 30, 260, 5000, 4.5)], 0, 270, 2)["plaetze"] == ["A", "B"]
 
 
-def test_deckel_fuer_ednh_nur_aus_etsl_und_etha():
-    o = lambda ic, km, base, vis=10.0: {"ic": ic, "km": km, "base": base, "vis": vis, "gewicht": 1.0, "in_filter": True, "fog": False}
-    cfg = {**CFG, "platz": {"icao": "EDNH"}, "nowcast": {**CFG["nowcast"], "deckel_plaetze": {"EDNH": ["ETSL", "ETHA"]}}}
-    a = ml.aggregate([o("EDJA", 27, 600, 1.0), o("EDMA", 52, 800), o("ETSL", 28, None), o("ETHA", 28, None)], cfg)
-    assert a["base_cap"] is None and a["vis_cap"] == 10.0             # ETSL/ETHA ohne Wolken: Modell gilt
-    a = ml.aggregate([o("EDJA", 27, 5000), o("ETHA", 28, 900, 3.0)], cfg)
-    assert a["base_cap"] == 900 and a["vis_cap"] == 3.0
-
-
-def test_ortsregel_ednh_steht_in_der_konfiguration():
-    import fwconfig
-    assert fwconfig.load()["nowcast"]["deckel_plaetze"] == {"EDNH": ["ETSL", "ETHA"]}
+def test_dunst_am_referenzplatz_zaehlt_nur_als_ein_punkt_im_nebelscore():
+    now = datetime(2026, 12, 8, 10, 50, tzinfo=timezone.utc)
+    ohne = assess.build(make_ctx(now, CLEAR_DAY, n=4))
+    mit = assess.build(make_ctx(now, MEM_FOG, n=4))
+    assert ohne["jetzt"]["level"] == 0                                    # Spread 1 K und schwacher Wind allein: kein Nebel
+    assert mit["jetzt"]["level"] == 1 and any("Umland" in g["text"] for g in mit["jetzt"]["grund"])

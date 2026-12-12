@@ -1,10 +1,12 @@
-"""Open-Meteo: Stundenwerte fuer EDNH (ICON/best_match) und ECMWF-Ensemble fuer Wind."""
+"""Open-Meteo: Stundenwerte am Platz (ICON, auf Platzhoehe) und ECMWF-Ensemble fuer Wind."""
 from datetime import datetime, timezone
 
 from net import get_json, log
 
-OM_VARS = ("temperature_2m,dew_point_2m,relative_humidity_2m,wind_speed_10m,wind_gusts_10m,wind_direction_10m,cloud_cover_low,"
-           "shortwave_radiation,visibility,precipitation_probability,precipitation,weather_code,cape,pressure_msl,freezing_level_height")
+HOEHENWIND_HPA = (925, 900, 850, 800)          # Druckniveaus fuer den Scherungs-Hinweis
+OM_VARS = ("temperature_2m,dew_point_2m,relative_humidity_2m,wind_speed_10m,wind_gusts_10m,wind_direction_10m,cloud_cover_low,cloud_cover,"
+           "shortwave_radiation,precipitation_probability,precipitation,weather_code,cape,pressure_msl,freezing_level_height,temperature_850hPa,"
+           + ",".join(f"wind_speed_{p}hPa,wind_direction_{p}hPa" for p in HOEHENWIND_HPA))
 CAL_VARS = "temperature_2m,dew_point_2m,relative_humidity_2m,wind_speed_10m,cloud_cover_low,shortwave_radiation,visibility"
 
 
@@ -18,9 +20,11 @@ def _hours(j):
 
 
 def fetch_hourly(cfg, model=None, days=5):
-    """{ 'YYYY-MM-DDTHH:00Z': {var: wert} } fuer EDNH, Zeit in UTC, Wind in kt."""
+    """{ 'YYYY-MM-DDTHH:00Z': {var: wert} } am Platz, Zeit in UTC, Wind in kt, Temperatur/Taupunkt auf Platzhoehe.
+    Modell: cfg modell.om_modell (ICON wie die Wolkenbasis), damit Niederschlag und Wettercode zu Basis und Sicht passen."""
     p = cfg["platz"]
-    u = (f"https://api.open-meteo.com/v1/forecast?latitude={p['lat']}&longitude={p['lon']}&hourly={OM_VARS}"
+    model = model or cfg.get("modell", {}).get("om_modell")
+    u = (f"https://api.open-meteo.com/v1/forecast?latitude={p['lat']}&longitude={p['lon']}&elevation={p['elev_m']}&hourly={OM_VARS}"
          f"&wind_speed_unit=kn&forecast_days={days}&timezone=UTC" + (f"&models={model}" if model else ""))
     return _hours(get_json(u, 40, source="open-meteo" + (f"-{model}" if model else "")))
 

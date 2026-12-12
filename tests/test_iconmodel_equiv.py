@@ -11,6 +11,21 @@ import net
 from fake_dwd import RUN, RUN_EU, FakeDWD, Kill
 
 CFG = fwconfig.load()
+CFG["modell"]["basis_bezug"] = "modell"          # Vergleich mit dem alten Verfahren: Basis ueber dem Modellgelaende
+
+
+def test_basis_gilt_ueber_der_platzhoehe(monkeypatch):
+    cfg = fwconfig.load()
+    im.configure(cfg, extra=[{"icao": "X", "lat": 47.7, "lon": 10.3, "elev_m": 713}])
+    assert cfg["modell"]["basis_bezug"] == "platz" and im.HOEHEN == [619, 713]
+    hh = {66: [700.0] * 26, 65: [800.0] * 26}            # Gelaende 700 m, Unterkante der Schicht 800 m
+    clc = {(65, 0): [80.0] * 26}
+    assert im._scan([65], 0, clc, {66: [800.0] * 26}, hh[66], 0, 13) == 600      # (800 - 619) m = 594 ft
+    assert im._scan([65], 0, clc, {66: [800.0] * 26}, hh[66], 13, 13) == 300     # anderer Platz, 713 m
+    assert im.boden(hh[66], 0, 13) == 619 and im.boden(hh[66], 13, 13) == 713 and im.boden(hh[66], 9, 9) == 713
+    cfg["modell"]["basis_bezug"] = "modell"
+    im.configure(cfg)
+    assert im.HOEHEN is None and im.boden(hh[66], 0, 13) == 700.0
 
 
 @pytest.fixture()
@@ -237,3 +252,14 @@ def test_auswertung_ceiling():
     assert k["n"] == 3 and k["n_beide_wolke"] == 2 and k["ceiling_schlechter_gruen"] == 1 and k["ceiling_besser_gruen"] == 1
     assert k["keine_wolke_gleich"] == 1.0 and abs(k["gleiche_klasse"] - 1 / 3) < 1e-9
     assert r[(6, 12)]["gleiche_klasse"] == 1.0
+
+
+def test_abruf_mit_platzhoehe_als_bezug_laeuft_durch_und_verschiebt_die_basis(env):
+    """Lauf wie im Betrieb (basis_bezug platz): dieselben Modellfelder, Basis um Gelaende minus Platzhoehe verschoben."""
+    tmp, sleeps, use = env
+    use(FakeDWD())
+    cfg = fwconfig.load()
+    assert cfg["modell"]["basis_bezug"] == "platz"
+    im.configure(cfg, str(tmp))
+    platz = im.compute_model(RUN)
+    assert len(platz) > 5 and platz[0]["cells"]

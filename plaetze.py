@@ -17,8 +17,9 @@ import metarlib as ml
 import net
 import omdata
 import trend as trend_log
+import umland as referenzplaetze          # nicht 'umland': so heisst hier schon eine Funktion
 import visibility as vis
-from fwutil import iso, parse_iso
+from fwutil import floor_hour, iso, parse_iso
 from net import log
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -73,7 +74,9 @@ def station_pool(cfg, places):
 def config_for(cfg, p, pool):
     """Konfiguration mit diesem Platz als Bezugspunkt (Schwellen unveraendert)."""
     c = copy.deepcopy(cfg)
-    c["platz"] = {k: p[k] for k in ("icao", "name", "lat", "lon", "elev_m", "rwy_kurs", "rwy_kurs2") if k in p}
+    c["platz"] = {k: p[k] for k in ("icao", "name", "lat", "lon", "elev_m", "rwy_kurs", "rwy_kurs2", "referenz") if k in p}
+    for gruppe, werte in (p.get("minima") or {}).items():          # eigene Grenzen eines Platzes (plaetze.json "minima")
+        c["platzrunde"][gruppe] = {**c["platzrunde"][gruppe], **werte}
     only = copy.deepcopy(cfg["stationen"].get("anzeige_nur", []))
     own = [s for s in only if s["icao"] == p["icao"]]            # am eigenen Platz zaehlt auch eine sonst nur angezeigte Station
     c["stationen"]["metar"] = copy.deepcopy(pool) + own
@@ -108,8 +111,9 @@ def _multi(base, places, query, source, timeout=60):
     return out
 
 
-def fetch_hourly(places):
-    q = f"hourly={omdata.OM_VARS}&wind_speed_unit=kn&forecast_days=5&timezone=UTC"
+def fetch_hourly(places, model=None):
+    hoehen = ",".join(str(p["elev_m"]) for p in places)
+    q = f"hourly={omdata.OM_VARS}&wind_speed_unit=kn&forecast_days=5&timezone=UTC&elevation={hoehen}" + (f"&models={model}" if model else "")
     return {p["icao"]: omdata._hours(j) for p, j in zip(places, _multi(OM_URL, places, q, "open-meteo-plaetze"))}
 
 
@@ -182,10 +186,30 @@ def _model(d2, eu, t0, t0e, icao, alter_h):
     return pts, {"ring": im.ring_d2(pts, t0), "base": base, "alter_h": alter_h, "incomplete": not d2.get("komplett", True), "lauf": iso(t0)}
 
 
+def referenz_modell(cfg, places, d2, t0, now, cal, omc=None):
+    """Modellwerte der laufenden Stunde an den METAR-Plaetzen: {icao: {"basis": ft ueber Platzhoehe, "sicht": km}}.
+    Grundlage fuer die begrenzte Korrektur aus den Referenzplaetzen (umland.korrektur)."""
+    stationen = {s["icao"] for s in cfg["stationen"]["metar"]}
+    da = d2["model"][0].get("plaetze", {})
+    orte = [p for p in places if (p.get("metar") or p["icao"] in stationen) and p["icao"] in da]
+    if not orte:
+        return {}
+    omc = omc or fetch_calvars(orte)
+    pool = station_pool(cfg, places)
+    key = iso(floor_hour(now))
+    out = {}
+    for p in orte:
+        samples = im.samples_d2(im.point_model(d2["model"], p["icao"]), t0).get(key)
+        dist = _vis(config_for(cfg, p, pool), cal, omc[p["icao"]])[0].get(key) if p["icao"] in omc else None
+        out[p["icao"]] = referenzplaetze.modellwerte(samples, dist)
+    return out
+
+
 def build_place(ctx_main, cfg_p, p, model, metars, om, ens, cal, omc):
     """-> (ctx, vis_voll) fuer diesen Platz; ctx wie in dwd_icond2.main."""
     now_ts = ctx_main["now"].timestamp()
     obs = ml.latest_per_station(metars, cfg_p, now_ts)
+    umgebung = obs
     own = [o for o in obs if o["ic"] == p["icao"]]
     if own:                                   # eigener METAR am Platz geht vor Nachbarn
         obs = own
@@ -193,7 +217,8 @@ def build_place(ctx_main, cfg_p, p, model, metars, om, ens, cal, omc):
     ctx = {"cfg": cfg_p, "now": ctx_main["now"], "obs": obs, "agg": ml.aggregate(obs, cfg_p),
            "obs_trend": ml.obs_trend([m for m in metars if not own or m.get("icaoId") == p["icao"]], cfg_p, now_ts),
            "model": model, "vis": vis_d, "vis_quelle": ctx_main["vis_quelle"], "om": om, "ens": ens, "taf": ctx_main["taf"],
-           "dwd": {}, "sat": None, "webcam": None, "feedback": [], "gelernt": None, "verlauf": ctx_main.get("verlauf"), "regeln": ctx_main.get("regeln")}
+           "dwd": {}, "sat": None, "webcam": None, "feedback": [], "gelernt": None, "verlauf": ctx_main.get("verlauf"), "regeln": ctx_main.get("regeln"),
+           "obs_umland": umgebung, "referenz_modell": ctx_main.get("referenz_modell")}
     return ctx, vis_full
 
 
@@ -260,7 +285,7 @@ def run(cfg, places, ctx_main, d2, eu, t0, t0e, out_dir, legacy_fields, compact,
             tafs[t.get("icaoId")] = t
     except Exception as e:  # noqa: BLE001
         log("METAR/TAF der Plaetze fehlgeschlagen:", e)
-    om = fetch_hourly(pts)                    # ohne Wind keine Bewertung: Fehler bricht hier ab (Karte zeigt dann keine)
+    om = fetch_hourly(pts, cfg.get("modell", {}).get("om_modell"))      # ohne Wind keine Bewertung: Fehler bricht hier ab (Karte zeigt dann keine)
     omc = fetch_calvars(pts)
     mitte_zu = {m["ziel"]: m for m in mitten(cfg, places)}
     ens = fetch_ensemble([p for p in pts if "ziel" not in p], out_dir, now, cfg["platzrunde"]["wind"]["ensemble_max_alter_h"])

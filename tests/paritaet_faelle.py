@@ -85,7 +85,7 @@ def fall(name, cfg, stunden, rwy, jetzt):
     for m in MINIMA:
         c = mit_minima(cfg, m, rwy)
         neu = [rt.bewerten(c, h["e"]) if "e" in h else None for h in stunden]
-        eigene.append({"m": m, "stunden": neu, "tage": fenster(c, [{**h, **(n or {})} for h, n in zip(stunden, neu)], jetzt)})
+        eigene.append({"m": m, "stunden": neu, "tage": fenster(c, rt.zeitversatz(c, [{**h, **(n or {})} for h, n in zip(stunden, neu)]), jetzt)})
     return {"name": name, "schwellen": cfg, "rwy": rwy, "jetzt": jetzt.strftime("%Y-%m-%dT%H:%MZ"), "stunden": stunden,
             "tage": fenster(cfg, stunden, jetzt), "eigene": eigene}
 
@@ -96,7 +96,7 @@ def main():
         r = random.Random(seed)
         cfg = copy.deepcopy(CFG)
         cfg["platz"] = {**CFG["platz"], "rwy_kurs": rwy[0] if rwy else None, "rwy_kurs2": rwy[1] if len(rwy) > 1 else None}
-        stunden = [rt.rate_hour(cfg, stunde(r, i, rwy or [83])) for i in range(400)]
+        stunden = rt.zeitversatz(cfg, [rt.rate_hour(cfg, stunde(r, i, rwy or [83])) for i in range(400)])
         faelle.append(fall(f"Zufall {seed} (Pisten {rwy})", cfg, stunden, rwy, START + timedelta(hours=5)))
     # komplette Pipeline (assess.build) mit Nebel- und Schoenwettertag, Schauern und Wind
     for name, metars, pp in (("Nebeltag", FOG_DAY, 0), ("Schauertag 30 %", CLEAR_DAY, 30), ("Regentag 80 %", CLEAR_DAY, 80)):

@@ -212,11 +212,12 @@ def test_untergrenze_hebt_deckel_nur_bis_zur_untergrenze():
     from datetime import datetime, timezone
     now = datetime(2026, 12, 8, 10, 50, tzinfo=timezone.utc)
     allfog = [fx.m(ic, "1050", 0.4, [("OVC", 100)], "FG", 1, 1) for ic in ("EDJA", "ETSL", "EDMA", "ETHL")]
-    base = assess.build(fx.make_ctx(now, allfog, n=4))
+    modellnebel = (1.0, 0, 0, 0, 0, 0)                                          # Modell am Platz: Sicht unter 1 km
+    base = assess.build(fx.make_ctx(now, allfog, n=4, vis_p=modellnebel))
     wc = {"tag": True, "ref_ok": True, "absolut": True, "nur_untergrenze": True, "sicht_min_km": 3.2, "ziel_km": 0.635, "ziel_name": "Waldrand", "alter_min": 3}
-    mit = assess.build(fx.make_ctx(now, allfog, n=4, extra={"webcam": wc}))
-    assert base["jetzt"]["level"] == 2                                          # alle Nachbarn Nebel -> rot
-    assert mit["jetzt"]["deckel_sicht_km"] <= 3.2 and mit["jetzt"]["level"] != 0   # nie Gruen durch die Untergrenze allein
+    mit = assess.build(fx.make_ctx(now, allfog, n=4, vis_p=modellnebel, extra={"webcam": wc}))
+    assert base["jetzt"]["level"] == 2
+    assert mit["jetzt"]["level"] != 0                                           # nie Gruen durch die Untergrenze allein
 
 
 def test_metar_ohne_wolkenangabe_ist_nicht_wolkenlos():

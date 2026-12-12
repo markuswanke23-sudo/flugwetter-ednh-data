@@ -12,7 +12,7 @@ import math
 from datetime import timedelta
 
 from fwconfig import NONE_FT
-from fwutil import BERLIN, floor_hour, iso
+from fwutil import BERLIN, floor_hour, iso, parse_iso
 
 LEVEL_NAMES = ["gruen", "gelb", "rot", "nacht"]
 LEVEL_TEXT = ["fliegbar", "eingeschränkt fliegbar", "nicht fliegbar", "Nacht"]
@@ -97,6 +97,37 @@ class Dist:
                 atoms.append((v, m))
         if removed > 1e-12:
             atoms.append((c, removed))
+        return Dist(self.edges, p, atoms, self.lo)
+
+    def shift(self, delta):
+        """Verteilung um delta verschieben (nicht unter 0). Die offene oberste Klasse ("keine Wolke" / freie Sicht) zaehlt beim Absenken
+        als Punktmasse an der obersten Grenze, beim Anheben bleibt sie, wo sie ist."""
+        if not delta:
+            return self
+        kappe = self.edges[-1]
+        stuecke, atoms = [], []
+        for i, pi in enumerate(self.p):
+            if not pi:
+                continue
+            a, b = self._bin(i)
+            if b is None:
+                stuecke.append((a, None, pi)) if delta > 0 else atoms.append((max(0.0, kappe + delta), pi))
+            else:
+                stuecke.append((a + delta, b + delta, pi))
+        for v, m in self.atoms:
+            atoms.append((v if delta > 0 and v >= kappe else max(0.0, min(v, kappe) + delta), m))
+        p = [0.0] * (len(self.edges) + 1)
+        for a, b, m in stuecke:
+            if b is None:
+                p[-1] += m
+                continue
+            breite = b - a
+            if a < 0:                                           # unter Null gibt es nicht
+                atoms.append((0.0, m * min(1.0, -a / breite)))
+            for j in range(len(p)):
+                lo, hi = self._bin(j)
+                anteil = max(0.0, min(b, b if hi is None else hi) - max(a, lo, 0.0))
+                p[j] += m * anteil / breite
         return Dist(self.edges, p, atoms, self.lo)
 
     def mix(self, other, w):
@@ -292,6 +323,10 @@ def eingaben(cfg, h):
     for key, name in (("konflikt", "k"), ("blocker", "s")):
         if h.get(key):
             e[name] = list(h[key])
+    if h.get("nebel") is not None:
+        e["f"] = h["nebel"]
+        if h.get("nebel_text"):
+            e["ft"] = h["nebel_text"]
     if h.get("belegt_ok"):
         e["ok"] = True
     if h.get("os") is not None:
@@ -300,6 +335,52 @@ def eingaben(cfg, h):
         if h.get(key):
             e[key] = True
     return e
+
+
+def niederschlag_faktor(cfg, r, gruende):
+    """Faktor auf die Chance "mindestens eingeschraenkt": 0 bei den harten Regeln (Menge ab rot_ab_mm_h, Gewitter/gefrierend), sonst
+    ab der Gut-Grenze der Niederschlagswahrscheinlichkeit stetig 1 - pop_abzug_faktor * PoP (keine Sprunggrenze)."""
+    n = cfg["platzrunde"]["niederschlag"]
+    pp, mm = (r or {}).get("pp"), (r or {}).get("mm")
+    if any(g["art"] == "gewitter" for g in gruende) or (mm is not None and mm >= n["rot_ab_mm_h"]):
+        return 0.0
+    return 1.0 - n["pop_abzug_faktor"] * pp / 100.0 if pp is not None and pp > n["gut_bis_pct"] else 1.0
+
+
+# ------------------------------------------------------------------ Zeitversatz der Vorhersage
+def zeitversatz(cfg, stunden):
+    """Ab dem Folgetag kann eine schlechte Phase frueher oder spaeter kommen: Stunden neben einer schlechteren Stufe bekommen einen
+    gewichteten Randabzug auf die Chancen (p' = p - g * max(0, p - p_nachbar), der groesste zaehlt). Stufen bleiben unveraendert.
+    stunden: Ausgaben von rate_hour, nach Zeit; Tage zaehlen ab der ersten Stunde. Gespiegelt in regeln.js."""
+    z = cfg["stufen"].get("zeitversatz")
+    if not z or not stunden:
+        return stunden
+    tag = lambda s: parse_iso(s).astimezone(BERLIN).date()
+    erster = tag(stunden[0]["t"])
+    roh = {parse_iso(h["t"]): (h["level"], h.get("p_gruen"), h.get("p_nicht_rot"), h.get("oe")) for h in stunden}
+    for h in stunden:
+        d = (tag(h["t"]) - erster).days
+        if d < z["ab_tag"] or h["level"] >= 3:
+            continue
+        weite = z["stunden_weit"] if d >= z["weit_ab_tag"] else z["stunden"]
+        t = parse_iso(h["t"])
+        nachbarn = [(k, roh[t + timedelta(hours=s * k)]) for k in range(1, weite + 1) for s in (-1, 1) if t + timedelta(hours=s * k) in roh]
+
+        def neu(stufe, wert, pos, oe):
+            if wert is None:
+                return wert
+            abzug = 0.0
+            for k, n in nachbarn:
+                werte = (n[3] if oe and n[3] else n[:3])
+                if stufe < werte[0] < 3 and werte[pos] is not None:
+                    abzug = max(abzug, z["gewicht"][k - 1] * max(0.0, wert - werte[pos]))
+            return round(wert - abzug, 2) if abzug else wert
+
+        h["p_gruen"] = neu(h["level"], h.get("p_gruen"), 1, False)
+        h["p_nicht_rot"] = neu(h["level"], h.get("p_nicht_rot"), 2, False)
+        if h.get("oe"):
+            h["oe"] = [h["oe"][0], neu(h["oe"][0], h["oe"][1], 1, True), neu(h["oe"][0], h["oe"][2], 2, True)]
+    return stunden
 
 
 # ------------------------------------------------------------------ Stundenbewertung
@@ -334,6 +415,16 @@ def rate_hour(cfg, h):
     return out
 
 
+def p_ueber(dist, grenze, abschlag):
+    """p_ge mit Abschlag fuer die Klasse direkt ueber der Grenze: deren Werte liegen nah am Minimum, "sicher" sind sie nicht."""
+    p = dist.p_ge(grenze)
+    for i, pi in enumerate(dist.p):
+        a, b = dist._bin(i)
+        if a == grenze and b is not None:
+            p -= abschlag * pi
+    return max(0.0, p)
+
+
 def bewerten(cfg, e, wind_fertig=None):
     """Eine Stunde aus ihren Eingaben bewerten (1:1 gespiegelt in flugwetter-app/public/regeln.js; Paritaetstest tests/paritaet.test.mjs)."""
     kl = cfg["klassen"]
@@ -347,10 +438,11 @@ def bewerten(cfg, e, wind_fertig=None):
     st = cfg["stufen"]
     lead = h["lead"]
     gruende, notes = [], []
-    pbg = base.p_ge(g["basis_agl_ft"]) if base else None
-    pbn = base.p_ge(y["basis_agl_ft"]) if base else None
-    pvg = vis.p_ge(g["sicht_km"]) if vis else None
-    pvn = vis.p_ge(y["sicht_km"]) if vis else None
+    ab = kl.get("grenz_abschlag", 0.0)
+    pbg = p_ueber(base, g["basis_agl_ft"], ab) if base else None
+    pbn = p_ueber(base, y["basis_agl_ft"], ab) if base else None
+    pvg = p_ueber(vis, g["sicht_km"], ab) if vis else None
+    pvn = p_ueber(vis, y["sicht_km"], ab) if vis else None
     pwg, pwn = (wind[0], wind[1]) if wind else (None, None)
 
     def prod(*xs):
@@ -366,15 +458,20 @@ def bewerten(cfg, e, wind_fertig=None):
     stufe_wind = wind[2] if wind else None
     info = wind[5] if wind and len(wind) > 5 else None
     stufe_nds, gruende_nds = niederschlag(cfg, e.get("r"))
-    p_green, p_nr = p_green * (stufe_nds == 0), p_nr * (stufe_nds <= 1)
-    nebel = nebel_code(cfg, e.get("r"))
-    if nebel is not None:                                  # Modell meldet Nebel: Sicht unter jedem Minimum, Rest-Unsicherheit bleibt
+    p_green, p_nr = p_green * (stufe_nds == 0), p_nr * niederschlag_faktor(cfg, e.get("r"), gruende_nds)
+    code = nebel_code(cfg, e.get("r"))
+    nebel = e["f"] if "f" in e else 2 if code is not None else 0      # Klasse aus dem Punktescore, sonst allein der Wettercode
+    if nebel == 2:                                         # hohes Nebelrisiko: Sicht unter jedem Minimum, Rest-Unsicherheit bleibt
         p_green, p_nr = 0.0, min(p_nr, cfg["platzrunde"]["nebel"]["p_nicht_rot_max"])
+    elif nebel == 1:
+        p_green *= 0.5
     s_green = prod(pbg, pvg, None if stufe_wind is None else float(stufe_wind == 0), float(stufe_nds == 0))
     s_nr = prod(pbn, pvn, None if stufe_wind is None else float(stufe_wind <= 1), float(stufe_nds <= 1))
 
-    if nebel is not None:
+    if nebel == 2:
         s_green, s_nr = 0.0, 0.0
+    elif nebel == 1:
+        s_green = 0.0
 
     night = h["night"]
     unknown = []
@@ -433,8 +530,9 @@ def bewerten(cfg, e, wind_fertig=None):
         if night == "teil":
             gruende.append({"art": "nacht", "stufe": 1, "text": "Teilstunde (Dämmerung: BCMT/ECET innerhalb der Stunde)"})
         gruende.extend(gruende_nds)
-        if nebel is not None:
-            gruende.append({"art": "sicht", "stufe": 2, "text": f"Nebel in der Vorhersage (Wettercode {nebel})"})
+        if nebel:
+            merkmale = e.get("ft") or (f"Wettercode {code}" if code is not None else "")
+            gruende.append({"art": "sicht", "stufe": nebel, "text": ("Nebelrisiko hoch" if nebel == 2 else "Nebelrisiko erhöht") + (f" ({merkmale})" if merkmale else "")})
         if level == 0 and gruende:
             level = 1
         elif level == 0 and night == "teil":
@@ -553,8 +651,13 @@ def compute_windows(hours, now, cfg, active_states=("tag",)):
         hs = sorted([h for h in days[d] if h["nacht"] in active_states and h["_t"] + timedelta(hours=1) > now], key=lambda x: x["_t"])
         gr = _blocks(hs, lambda h: h["level"] == 0)
         ge = _blocks(hs, lambda h: h["level"] <= 1)
-        bg = max(gr, key=lambda b: (len(b), -b[0]["lead_h"])) if gr else None
-        be = max(ge, key=lambda b: (len(b), -b[0]["lead_h"])) if ge else None
+        deckel = cfg["fenster"].get("laenge_deckel_h", 3)          # ueber 3 Std. zaehlt die Laenge nicht mehr, dann die Chance
+
+        def rang(b, key):
+            return (min(len(b), deckel) * sum(h[key] or 0 for h in b) / len(b), -b[0]["lead_h"])
+
+        bg = max(gr, key=lambda b: rang(b, "p_gruen")) if gr else None
+        be = max(ge, key=lambda b: rang(b, "p_nicht_rot")) if ge else None
         # Wahrscheinlichkeit, ueberhaupt >= 1 gruene bzw. nicht-rote Stunde zu bekommen (komonoton: max)
         p_any = max((h["p_gruen"] or 0) for h in hs) if hs else 0.0
         p_any_y = max((h["p_nicht_rot"] or 0) for h in hs) if hs else 0.0

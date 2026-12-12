@@ -62,17 +62,17 @@ def load_model_d2(status):
     cache = jload("model_cache.json", {})
     try:
         run = im.latest_run()
-        if cache.get("run") != run or (cache.get("model") and ("ring" not in cache["model"][0] or not im.has_points(cache["model"]))):
+        if cache.get("run") != run or cache.get("bezug") != CFG["modell"].get("basis_bezug") or (cache.get("model") and ("ring" not in cache["model"][0] or not im.has_points(cache["model"]))):
             log("ICON-D2-Lauf", run, "- rechne Modell (Kern + 10-km-Ring) ...")
             model = im.compute_model(run)
             if im.is_complete(model):
-                cache = {"run": run, "model": model, "komplett": True}
+                cache = {"run": run, "model": model, "komplett": True, "bezug": CFG["modell"].get("basis_bezug")}
                 jsave("model_cache.json", cache)
             else:
                 log("ICON-D2-Lauf", run, "unvollstaendig (Felder fehlen) - nicht gecacht")
                 status["d2_unvollstaendig"] = run
                 if not cache.get("model"):
-                    cache = {"run": run, "model": model, "komplett": False}
+                    cache = {"run": run, "model": model, "komplett": False, "bezug": CFG["modell"].get("basis_bezug")}
         else:
             log("ICON-D2-Lauf unveraendert", run)
     except Exception as e:  # noqa: BLE001
@@ -116,11 +116,11 @@ def load_model_eu(status=None, t_start=None):
             log("ICON-EU-Lauf", run, f"uebersprungen: ICON-D2 hat schon {(time.time() - t_start) / 60:.0f} min gebraucht")
             if status is not None:
                 status["eu_uebersprungen"] = run
-        elif cache.get("run") != run or not im.has_points(cache.get("model")):
+        elif cache.get("run") != run or cache.get("bezug") != CFG["modell"].get("basis_bezug") or not im.has_points(cache.get("model")):
             log("neuer ICON-EU-Lauf", run, "- rechne ...")
             model = im.compute_model_eu(run)
             if im.is_complete(model):
-                cache = {"run": run, "model": model}
+                cache = {"run": run, "model": model, "bezug": CFG["modell"].get("basis_bezug")}
                 jsave("model_cache_eu.json", cache)
             else:
                 log("ICON-EU unvollstaendig - nicht gecacht")
@@ -190,7 +190,7 @@ def main():
     agg = ml.aggregate(obs, CFG, extra_vis=dwdobs.extra_vis(CFG, dwd))
     sat = None
     try:
-        pts = {"EDNH": CFG["platz"], **{s["icao"]: s for s in CFG["stationen"]["metar"]}}
+        pts = {CFG["platz"]["icao"]: CFG["platz"], **{s["icao"]: s for s in CFG["stationen"]["metar"]}}
         sat = satellite.fetch(CFG, now, pts)
         satellite_log(sat, now)
     except Exception as e:  # noqa: BLE001
@@ -241,6 +241,11 @@ def main():
     ctx = {"cfg": CFG, "now": now, "obs": obs, "agg": agg, "obs_trend": trend, "model": model, "vis": {k: v[0] for k, v in vis_d.items()},
            "vis_quelle": vis_quelle, "om": om, "ens": ens, "taf": tafs, "dwd": dwd, "sat": sat, "webcam": wcam, "feedback": fb, "gelernt": gelernt,
            "regeln": regelversion.version(CFG)}
+    ctx["obs_umland"] = obs
+    try:                                             # Modellwerte an den Referenzplaetzen (fuer die begrenzte Korrektur)
+        ctx["referenz_modell"] = plaetze.referenz_modell(CFG, PLAETZE, d2, t0, now, vis_cal)
+    except Exception as e:  # noqa: BLE001
+        log("Referenzplatz-Modellwerte fehlgeschlagen (keine Korrektur):", repr(e))
     bew = assess.build(ctx)
     bew_full_hours = bew["stunden"]
     modi_out = {}
@@ -275,7 +280,7 @@ def main():
         log("Verifikation fehlgeschlagen:", e)
         verif = jload("verification.json", {})
     try:
-        entry = {"issued": iso(now), "run": iso(t0), "regeln": ctx["regeln"], "hours": []}
+        entry = {"issued": iso(now), "platz": CFG["platz"]["icao"], "run": iso(t0), "regeln": ctx["regeln"], "hours": []}
         try:                                     # tatsaechliche Lage dieser Stunde (Wahrheit fuer tools/kalibrierung.py)
             import verify
             entry["ref"] = verify.referenz(obs, CFG)

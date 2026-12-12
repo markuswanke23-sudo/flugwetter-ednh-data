@@ -14,6 +14,7 @@ import statistics
 from datetime import timedelta
 
 import learn
+from fwconfig import NONE_FT
 import metarlib as ml
 from fwutil import iso, parse_iso, sun_elevation
 
@@ -48,9 +49,12 @@ def observe(obs, agg, cfg, now):
     ob_base = ml.worst2([(min(o["base"], 5000), o["km"], o["gewicht"]) for o in use if o["base"] is not None])
     vs = [(o["vis"], o["km"], o["gewicht"]) for o in use if o["vis"] is not None]
     ob_vis = ml.worst2(vs) if vs else None
+    # fuer den Basis-Fehler zaehlen nur Meldungen mit Wolkenschicht: "keine Schicht" ist kein Messwert von 5.000 ft
+    schichten = [(min(o["base"], 5000), o["km"], o["gewicht"]) for o in use if o["base"] is not None and o["base"] < NONE_FT]
     spreads = [o["temp"] - o["dew"] for o in use if o.get("temp") is not None and o.get("dew") is not None]
     winds = [o["wspd"] for o in use if o.get("wspd") is not None]
     return {"vis": None if ob_vis is None else round(ob_vis, 2), "base": None if ob_base is None else round(ob_base),
+            "base_schicht": round(ml.worst2(schichten)) if schichten else None,
             "cv": cv_level(ob_vis, ob_base, cfg), "fog": bool(agg.get("fog")), "umg": learn.umgebung_zustand(agg, cfg),
             "n": len(use), "spread": round(statistics.mean(spreads), 1) if spreads else None,
             "wind": round(statistics.mean(winds), 1) if winds else None,
@@ -257,11 +261,11 @@ def run(out_dir, cfg, obs, flog, now, bew, agg=None, feedback=None, cmp_now=None
     for Ts, s in stunden.items():
         if not s.get("obs") or Ts < iso(now - timedelta(days=30)):
             continue
-        fb_ = [min(x[3], 5000) for x in s["f"].values() if x[3] is not None]
+        fb_ = [min(x[3], 5000) for x in s["f"].values() if x[3] is not None and x[3] < NONE_FT]      # nur Vorhersagen mit Schicht
         fv_ = [min(x[4], 10.0) for x in s["f"].values() if x[4] is not None]
         e = {}
-        if fb_ and s["obs"].get("base") is not None:
-            e["basis_err"] = round(statistics.mean(fb_) - s["obs"]["base"])
+        if fb_ and s["obs"].get("base_schicht") is not None:
+            e["basis_err"] = round(statistics.mean(fb_) - s["obs"]["base_schicht"])
         if fv_ and s["obs"].get("vis") is not None:
             e["sicht_err"] = round(statistics.mean(fv_) - min(s["obs"]["vis"], 10.0), 2)
         if e:
@@ -279,6 +283,6 @@ def run(out_dir, cfg, obs, flog, now, bew, agg=None, feedback=None, cmp_now=None
     except Exception as e:  # noqa: BLE001
         mv = {"fehler": repr(e)[:120]}
     out = {"stand": iso(now), "kennzahlen": kz, "modellvergleich": mv, "24h": d24, "stunden": stunden,
-           "hinweis": "Fehler = Prognose - Beobachtung der Umgebung (+ = zu optimistisch); Basis ft AGL EDNH (bei 5000 gekappt), Sicht km (bei 10 gekappt)"}
+           "hinweis": "Fehler = Prognose - Beobachtung der Umgebung (+ = zu optimistisch); Basis ft ueber Platz (nur wenn Prognose und Messung eine Schicht haben, bei 5000 gekappt), Sicht km (bei 10 gekappt)"}
     _save(p, out)
     return out

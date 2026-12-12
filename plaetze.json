@@ -1,7 +1,7 @@
 {
   "_hinweis": "Alle Plaetze der Auswahl in card.js (AIRFIELDS). Jeder wird wie EDNH bewertet und als plaetze/<ICAO>.json veroeffentlicht.",
   "plaetze": [
-    {"icao": "EDNH", "name": "Bad Wörishofen", "lat": 48.01, "lon": 10.6, "elev_m": 619, "rwy_kurs": 83, "metar": false},
+    {"icao": "EDNH", "name": "Bad Wörishofen", "lat": 48.01, "lon": 10.6, "elev_m": 619, "rwy_kurs": 83, "metar": false, "klima_station": "ETSL"},
     {"icao": "EDJA", "name": "Memmingen", "lat": 47.989, "lon": 10.239, "elev_m": 633, "rwy_kurs": 59, "metar": true},
     {"icao": "EDMN", "name": "Mindelheim", "lat": 48.109, "lon": 10.525, "elev_m": 566, "rwy_kurs": 84, "metar": false},
     {"icao": "EDMK", "name": "Kempten-Durach", "lat": 47.693, "lon": 10.341, "elev_m": 713, "rwy_kurs": 70, "metar": false, "rwy_kurs2": 160},

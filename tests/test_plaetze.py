@@ -97,3 +97,15 @@ def test_streckenmitten_nur_fuer_weite_ziele_und_ohne_piste():
     c = plaetze.config_for(CFG, m["EDDM"], [])
     assert plaetze.assess.rt.runways(c) == []
     assert plaetze.assess.rt.wind_probs(c, 18, 24, 200)[3] == 0        # ohne Piste zaehlt kein Seitenwind
+
+
+def test_modellwerte_an_den_referenzplaetzen(monkeypatch):
+    """Grundlage der Korrektur 0-3 h: je METAR-Platz Basis und Sicht des Modells zur laufenden Stunde."""
+    from datetime import datetime, timezone
+    now = datetime(2026, 12, 12, 14, 20, tzinfo=timezone.utc)
+    monkeypatch.setattr(im, "point_model", lambda model, icao: icao)
+    monkeypatch.setattr(im, "samples_d2", lambda m, t0: {"2026-12-12T14:00Z": [1500, 2000, 2500, 3000]})
+    monkeypatch.setattr(plaetze, "_vis", lambda cfg, cal, omc: ({"2026-12-12T14:00Z": rt.Dist.point(8.0, cfg["klassen"]["sicht_km"])}, {}))
+    d2 = {"model": [{"plaetze": {"EDJA": 1, "ETSL": 1}}]}
+    out = plaetze.referenz_modell(CFG, PLACES, d2, now, now, {}, omc={"EDJA": {}, "ETSL": {}})
+    assert out == {"EDJA": {"basis": 2000, "sicht": 8.0}, "ETSL": {"basis": 2000, "sicht": 8.0}}

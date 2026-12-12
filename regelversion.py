@@ -8,8 +8,8 @@ import hashlib
 import json
 import os
 
-DATEIEN = ("rating.py", "assess.py", "metarlib.py", "visibility.py", "fwutil.py")
-SCHLUESSEL = ("platz", "platzrunde", "stufen", "klassen", "tag", "stationen", "metar", "kalibrierung", "nowcast", "aufloesung", "lokal", "modi")
+DATEIEN = ("rating.py", "assess.py", "metarlib.py", "visibility.py", "fwutil.py", "umland.py", "nebel.py")
+SCHLUESSEL = ("platz", "platzrunde", "stufen", "klassen", "tag", "stationen", "metar", "kalibrierung", "nowcast", "aufloesung", "lokal", "modi", "umland")
 _DIR = os.path.dirname(os.path.abspath(__file__))
 
 
@@ -38,5 +38,6 @@ def version(cfg, ordner=_DIR):
             h.update(code_kennung(f.read()).encode("utf-8"))
     werte = {k: _ohne_hinweise(cfg.get(k)) for k in SCHLUESSEL}
     werte["chance_deckel_rot"] = (cfg.get("anzeige") or {}).get("chance_deckel_rot")
+    werte["modell"] = {k: (cfg.get("modell") or {}).get(k) for k in ("basis_bezug", "om_modell")}
     h.update(json.dumps(werte, sort_keys=True, ensure_ascii=False).encode("utf-8"))
     return h.hexdigest()[:10]

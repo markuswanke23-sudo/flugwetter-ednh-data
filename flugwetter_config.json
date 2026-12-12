@@ -13,15 +13,19 @@
     "vom_fluglehrer_bestaetigt": false,
     "gruen": { "basis_agl_ft": 1500, "sicht_km": 5.0 },
     "gelb":  { "basis_agl_ft": 1000, "sicht_km": 1.5 },
-    "nebel": { "_hinweis": "Meldet die Vorhersage Nebel (Wettercode), ist die Stunde nicht fliegbar.", "wettercodes": [45, 48], "p_nicht_rot_max": 0.3 },
+    "nebel": { "_hinweis": "STARTWERTE. Punktescore je Stunde (nebel.py): ab hoch_ab nicht fliegbar, ab mittel_ab hoechstens eingeschraenkt und Chance fliegbar halbiert. Wettercode 45/48 zaehlt als hoch, ausser Sicht >= sicht_km und Spread >= code_ohne_sicht_spread_k (dann mittel).", "wettercodes": [45, 48], "p_nicht_rot_max": 0.3,
+      "punkte": { "spread_eng": 3, "spread": 1, "wind": 1, "klare_nacht": 1, "inversion": 1, "sicht": 2, "code": 2, "referenz": 1 }, "hoch_ab": 6, "mittel_ab": 5,
+      "spread_eng_k": 1.5, "spread_k": 3.0, "wind_kt": 4, "klar_wolken_pct": 30, "sicht_km": 5.0, "code_ohne_sicht_spread_k": 3.0, "aufloesung_fruehestens_uhr": 12 },
     "wind": { "seitenwind_gut_kt": 10, "seitenwind_kt": 15, "boeen_gut_kt": 20, "boeen_kt": 25, "spanne_gut_kt": 8, "spanne_kt": 12, "ensemble_anteil_status": 0.5, "abwertung_faktor": 1.0, "hinweis_ab_anteil": 0.2, "ensemble_max_alter_h": 12 },
     "niederschlag": { "_hinweis": "STARTWERTE, noch zu bestaetigen. Wahrscheinlichkeit bis gut_bis_pct gut, bis eingeschraenkt_bis_pct eingeschraenkt, darueber nicht fliegbar; Menge ab rot_ab_mm_h nicht fliegbar; Gewitter (Wettercode 95-99 oder CAPE ab gewitter_cape_ab_jkg bei Niederschlag ab gewitter_cape_ab_pct %) nicht fliegbar.",
-      "gut_bis_pct": 20, "eingeschraenkt_bis_pct": 60, "rot_ab_mm_h": 1.0, "gewitter_wettercode_ab": 95, "gewitter_wettercode_bis": 99, "gewitter_cape_ab_jkg": 500, "gewitter_cape_ab_pct": 30 },
+      "gut_bis_pct": 20, "eingeschraenkt_bis_pct": 60, "rot_ab_mm_h": 1.0, "gewitter_wettercode_ab": 95, "gewitter_wettercode_bis": 99, "gewitter_cape_ab_jkg": 500, "gewitter_cape_ab_pct": 30, "pop_abzug_faktor": 0.4 },
     "teilstunde_max_stufe": "gelb"
   },
 
   "stufen": {
     "_hinweis": "Entscheidungsregeln: Gruen nur bei hoher Wahrscheinlichkeit UND ohne Widerspruch der Quellen.",
+    "_hinweis_zeitversatz": "Ab dem Folgetag: Stunden neben einer schlechteren Stufe bekommen einen Randabzug auf die Chance. stunden/stunden_weit: Breite; gewicht je Stunde Abstand.",
+    "zeitversatz": { "ab_tag": 1, "stunden": 1, "weit_ab_tag": 3, "stunden_weit": 2, "gewicht": [0.3, 0.15] },
     "p_gruen_min": 0.70,
     "p_nicht_rot_min": 0.50,
     "p_belegt_min": 0.85,
@@ -31,6 +35,8 @@
   },
 
   "klassen": {
+    "_hinweis_grenze": "grenz_abschlag: liegt Masse in der Klasse direkt ueber einer Grenze (z. B. Basis 1500-2000 ft bei Grenze 1500), zaehlt davon dieser Anteil nicht; die Chance ist dort nie 100 %.",
+    "grenz_abschlag": 0.1,
     "basis_ft": [500, 1000, 1500, 2000, 3000, 4000, 5000],
     "basis_genau_bis_ft": 5000,
     "sicht_km": [1.0, 2.0, 5.0, 8.0, 9.95],
@@ -85,11 +91,30 @@
     "sicht_anstieg_km_pro_h": 1.0,
     "sicht_anstieg_aufloesung_km_pro_h": 2.0,
     "max_stunden": 12,
-    "deckel_nah_km": 40,
-    "_deckel_plaetze": "Nur diese Nachbarn duerfen die Bewertung des Platzes herunterziehen (Memmingen liegt im Illertal, dort ist es meist schlechter).",
-    "deckel_plaetze": { "EDNH": ["ETSL", "ETHA"] },
-    "anheben_erlaubt_ab_uebereinstimmung": 2,
+    "platz_metar_gewicht": [1.0, 0.8],
     "glaettung": "min_nachbar"
+  },
+
+  "umland": {
+    "_hinweis": "Referenzplaetze aendern die Stufe des Platzes nicht. Sie liefern (a) einen Hinweis, wenn mindestens hinweis_min_plaetze im Luv- oder Nachbarsektor deutlich schlechter melden als das Modell am Platz, und (b) eine begrenzte Korrektur des Modells fuer die ersten Stunden, wenn mindestens bias_min_plaetze in dieselbe Richtung abweichen. Referenzplaetze je Platz: plaetze.json 'referenz', sonst alle METAR-Stationen im Radius.",
+    "hinweis_min_plaetze": 2,
+    "hinweis_basis_ft": 1000,
+    "hinweis_sicht_km": 5.0,
+    "sektor_halb_grad": 67.5,
+    "luv_halb_grad": 22.5,
+    "wind_min_kt": 3,
+    "bias_min_plaetze": 2,
+    "bias_min_ft": 300,
+    "bias_min_km": 1.0,
+    "bias_max_ft": 1000,
+    "bias_max_km": 3.0,
+    "bias_anteil_je_stunde": [1.0, 1.0, 1.0, 0.5]
+  },
+
+  "zusatzhinweise": {
+    "_hinweis": "Nur Hinweiszeile im Tagesverlauf, keine Statusaenderung. Vergaser: Temperatur t_min..t_max und Spread. Scherung: Vektorunterschied Boden gegen Wind rund hoehe_ft ueber Grund (naechstes Druckniveau).",
+    "vergaser": { "t_min_c": -5, "t_max_c": 20, "spread_hoch_k": 5, "spread_moeglich_k": 10 },
+    "scherung": { "ab_kt": 20, "hoehe_ft": 2000 }
   },
 
   "aufloesung": {
@@ -134,7 +159,7 @@
     "pixel_radius": 1
   },
 
-  "fenster": { "_hinweis": "Bestes Fenster: Abschnitte ab mindestlaenge_h Stunden gehen kuerzeren vor; Einzelstunden nur, wenn es keinen laengeren Abschnitt gibt. Gilt auch fuer die Tagesstufe.", "p_methode": "mittel", "max_tage": 5, "mindestlaenge_h": 2 },
+  "fenster": { "_hinweis": "Bestes Fenster: Abschnitte ab mindestlaenge_h Stunden gehen kuerzeren vor; Einzelstunden nur, wenn es keinen laengeren Abschnitt gibt. Gilt auch fuer die Tagesstufe.", "p_methode": "mittel", "max_tage": 5, "mindestlaenge_h": 2, "laenge_deckel_h": 3 },
 
   "feedback": { "github_repo": "markuswanke23-sudo/flugwetter-ednh-data", "aufbewahren_tage": 30 },
 
@@ -165,7 +190,7 @@
     "chance_ab_pct": 30,
     "nebel_spread_k": 3,
     "nebel_wind_kt": 8,
-    "chance_deckel_rot": 40
+    "chance_deckel_rot": 40, "_hinweis_vorlauf": "Angezeigte Zahl = w x Modell + (1 - w) x Klimatologie (klima.json). vorlauf_gewicht: [Vorlauf in Stunden, w], dazwischen linear. Ab runden_10_ab_tag (Tage voraus) auf 10 % gerundet.", "vorlauf_gewicht": [[6, 1.0], [24, 0.8], [48, 0.6], [72, 0.45], [96, 0.3]], "runden_10_ab_tag": 2
   },
   "vorschau": {
     "_hinweis": "Umland-Vorschau der Karte: ein TAF gilt nur innerhalb seiner Gueltigkeit und hoechstens taf_max_alter_h nach Ausgabe, sonst Modell.",
@@ -182,6 +207,9 @@
   },
 
   "modell": {
+    "basis_bezug": "platz",
+    "om_modell": "icon_seamless",
+    "_hinweis_bezug": "basis_bezug platz: Wolkenbasis in ft ueber der Platzhoehe. om_modell: Niederschlag, Wettercode, Temperatur, Wind aus demselben Modell (ICON) wie die Basis.",
     "_hinweis": "Laufzeit des Modellabrufs (iconmodel.py): statische Gitterdaten 7 Tage cachen, fehlende Felder nach Pause gezielt nachladen, ICON-EU auslassen wenn ICON-D2 schon zu lange gebraucht hat.",
     "grid_cache_tage": 7,
     "nachlade_pause_s": 5,

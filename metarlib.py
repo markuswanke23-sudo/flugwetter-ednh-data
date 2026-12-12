@@ -127,18 +127,6 @@ def worst2(vals):
     return sum(v * x for (v, _, _), x in zip(s, w)) / sum(w)
 
 
-def basis_deckel(vals, nah_km):
-    """Wolken-Deckel aus den Nachbarn: die tiefste Meldung eines nahen Platzes (bis nah_km) oder die zweittiefste ueberhaupt
-    (dann melden zwei Plaetze mindestens so tief). Ein einzelner weit entfernter Platz zieht die Bewertung also nicht allein
-    herunter; gibt es nur eine Meldung, zaehlt sie. vals = [(basis, km, gewicht)]"""
-    s = sorted(b for b, _, _ in vals)
-    if not s:
-        return None
-    if len(s) == 1 or nah_km is None:
-        return s[0]
-    return min([b for b, km, _ in vals if km <= nah_km] + [s[1]])
-
-
 def aggregate(obs, cfg, extra_vis=None):
     """Zusammenfassung der Beobachtungen im Filter (Radius, Hoehenunterschied).
     extra_vis: zusaetzliche Sichtwerte [(km_wert, entfernung_km, gewicht, name)] (z. B. DWD-Station Buchloe)."""
@@ -147,23 +135,13 @@ def aggregate(obs, cfg, extra_vis=None):
     if extra_vis:
         vs += [(v, km, g) for v, km, g, _ in extra_vis if v is not None]
     bs = [(min(o["base"], 5000), o["km"], o["gewicht"]) for o in use if o["base"] is not None]
-    # Deckel (= was die Bewertung herunterziehen darf). Fuer manche Plaetze steht fest, welche Nachbarn dafuer taugen (Ortskunde):
-    # dann nur diese (und der Platz selbst); melden sie nichts, gibt es keinen Deckel und das Modell gilt.
-    nur = cfg.get("nowcast", {}).get("deckel_plaetze", {}).get(cfg.get("platz", {}).get("icao"))
-    if nur:
-        zaehlt = [o for o in use if o["ic"] in nur or o["ic"] == cfg["platz"]["icao"]]
-        vis_deckel = min((o["vis"] for o in zaehlt if o["vis"] is not None), default=None)
-        base_deckel = min((min(o["base"], 5000) for o in zaehlt if o["base"] is not None), default=None)
-    else:
-        vis_deckel = min((v for v, _, _ in vs), default=None)
-        base_deckel = basis_deckel(bs, cfg.get("nowcast", {}).get("deckel_nah_km"))
     res = {
         "n": len(use), "ids": [o["ic"] for o in use],
         "vis_worst2": worst2(vs), "base_worst2": worst2(bs) if bs else None,
         "vis_median": wmedian([(v, g / (km * km)) for v, km, g in vs]),
         "base_median": wmedian([(b, g / (km * km)) for b, km, g in bs]) if bs else None,
         "vis_min": min((v for v, _, _ in vs), default=None), "base_min": min((b for b, _, _ in bs), default=None),
-        "vis_cap": vis_deckel, "base_cap": base_deckel,
+        "vis_cap": min((v for v, _, _ in vs), default=None), "base_cap": min((b for b, _, _ in bs), default=None),
         "n_rot": sum(1 for o in use if level_of(o["vis"], o["base"], cfg) == 2),
         "n_gelb": sum(1 for o in use if level_of(o["vis"], o["base"], cfg) == 1),
         "vis_max": max((v for v, _, _ in vs), default=None), "base_max": max((b for b, _, _ in bs), default=None),
