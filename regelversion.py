@@ -39,5 +39,10 @@ def version(cfg, ordner=_DIR):
     werte = {k: _ohne_hinweise(cfg.get(k)) for k in SCHLUESSEL}
     werte["chance_deckel_rot"] = (cfg.get("anzeige") or {}).get("chance_deckel_rot")
     werte["modell"] = {k: (cfg.get("modell") or {}).get(k) for k in ("basis_bezug", "om_modell")}
+    try:                                                    # Platzrundenhoehen bestimmen die Orange-Grenze je Platz
+        with open(os.path.join(ordner, "plaetze.json"), encoding="utf-8") as f:
+            werte["platzrunden"] = {p["icao"]: p.get("circuit_height_ft_agl") for p in json.load(f)["plaetze"]}
+    except (OSError, ValueError, KeyError):
+        pass
     h.update(json.dumps(werte, sort_keys=True, ensure_ascii=False).encode("utf-8"))
     return h.hexdigest()[:10]

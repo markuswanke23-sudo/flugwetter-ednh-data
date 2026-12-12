@@ -160,13 +160,6 @@ def test_widerspruch_lokaler_quellen_gelb():
     assert res["jetzt"]["level"] in (1, 2)
 
 
-def test_feedback_nicht_moeglich_gewinnt():
-    now = datetime(2026, 12, 8, 10, 50, tzinfo=timezone.utc)
-    fb = [{"t": iso(now - timedelta(minutes=20)), "platzrunde": "nicht_moeglich"}]
-    res = assess.build(make_ctx(now, CLEAR_DAY, n=4, extra={"feedback": fb}))
-    assert res["jetzt"]["level"] == 2
-
-
 def test_fenster_bleibt_zwischen_bcmt_und_ecet():
     now = datetime(2026, 12, 9, 5, 0, tzinfo=timezone.utc)
     good = [m(ic, "0450", 6.2, [("FEW", 4000)], "", 1, -3, day=9) for ic in ("EDJA", "ETSL", "EDMA", "ETHL")]
@@ -324,3 +317,14 @@ def test_dunst_am_referenzplatz_zaehlt_nicht_mit():
     mit = assess.build(make_ctx(now, MEM_FOG, n=4))
     assert CFG["platzrunde"]["nebel"]["punkte"]["referenz"] == 0
     assert ohne["stunden"] == mit["stunden"] and ohne["jetzt"]["level"] == 0
+
+
+def test_sieben_stunden_ausfall_macht_rot_nie_besser():
+    ctx = make_ctx()
+    erste = assess.build(ctx)
+    rot = {h["t"] for h in erste["stunden"] if h["level"] == 2}
+    ohne = assess.build({**ctx, "om": {}, "om_stand": None, "rot_vorher": rot})
+    assert all(h["level"] in (2, 3, 4) for h in ohne["stunden"])                             # nichts wird gruen oder orange
+    assert all(h["level"] == 2 for h in ohne["stunden"] if h["t"] in rot)
+    assert any(h["level"] == 4 for h in ohne["stunden"]) and ohne["om_stand"] is None
+    assert all(t["stufe"] in (2, 4) for t in ohne["tage"] if t["stunden_tag"])

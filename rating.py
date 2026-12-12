@@ -14,7 +14,7 @@ from datetime import timedelta
 from fwconfig import NONE_FT
 from fwutil import BERLIN, floor_hour, iso, parse_iso
 
-LEVEL_NAMES = ["gruen", "gelb", "rot", "nacht"]
+LEVEL_NAMES = ["gruen", "gelb", "rot", "nacht", "unbekannt"]
 LEVEL_TEXT = ["fliegbar", "eingeschränkt fliegbar", "nicht fliegbar", "Nacht"]
 
 
@@ -253,7 +253,7 @@ def wind_probs(cfg, w, g, dirdeg, ens=None, obs=None, ens_zaehlt=True):
         rot = ens_stufe == 2 or (not ens_stufe and p_rot >= wc["hinweis_ab_anteil"])       # welche Grenze gemeint ist
         p = p_rot if rot else p_gelb
         if p >= wc["hinweis_ab_anteil"]:
-            text = f"{int(round(100 * p))} % der ECMWF-Läufe über der {'Rot' if rot else 'Gelb'}grenze (Seitenwind/Böen)"
+            text = f"{int(round(100 * p))} % der Ensemble-Mitglieder über der {'Rot' if rot else 'Gelb'}grenze (Seitenwind/Böen)"
     stufe = max(basis, ens_stufe)
     abwertung = 1 - wc["abwertung_faktor"] * p_rot if ens_zaehlt and p_rot is not None else 1.0
     pg = (1.0 if stufe == 0 else 0.0) * abwertung
@@ -282,8 +282,9 @@ def niederschlag_art(cfg, wc, temp, mm, schnee_cm):
     return None
 
 
-def niederschlag(cfg, r):
-    """Modellgroessen einer Stunde -> (stufe 0/1/2, [Begruendungen der hoechsten Stufe]).
+def niederschlag(cfg, r, schlecht=False):
+    """Modellgroessen einer Stunde -> (stufe 0/1/2, [Begruendungen der hoechsten Stufe]). schlecht: Basis oder Sicht sind in dieser
+    Stunde schon eingeschraenkt oder schlechter (dann ist eine hohe Niederschlagswahrscheinlichkeit allein rot).
     r = {"pp": Wahrscheinlichkeit %, "mm": Menge mm/h (Wasser), "wc": Wettercode (WMO), "cape": J/kg, "ts": METAR-Wettergruppe mit TS/FZ,
          "art": Niederschlagsart (niederschlag_art), None = Regen}.
     Fehlende Werte bleiben unbewertet."""
@@ -306,7 +307,8 @@ def niederschlag(cfg, r):
     if mm is not None and mm >= n["rot_ab_mm_h"] and not schnee_rot:
         g.append((2, "regen", f"{name} {mm:.1f} mm/h".replace(".", ",")))
     if pp is not None and pp > n["gut_bis_pct"]:
-        g.append((2 if pp > n["eingeschraenkt_bis_pct"] else 1, "regen", f"{name} {int(round(pp))} %"))
+        mit = schlecht or art in SCHNEE or art in GEFRIEREND or (mm is not None and mm >= n["niederschlag_rot_mit_pop_mm_h"])
+        g.append((2 if pp > n["eingeschraenkt_bis_pct"] and mit else 1, "regen", f"{name} {int(round(pp))} %"))
     stufe = max((x[0] for x in g), default=0)
     return stufe, [{"art": a, "stufe": s, "text": t} for s, a, t in g if s == stufe]
 
@@ -355,6 +357,9 @@ def eingaben(cfg, h):
             e["ft"] = h["nebel_text"]
     if h.get("belegt_ok"):
         e["ok"] = True
+    for key, name in (("daten_fehlen", "x"), ("rot_vorher", "xr")):
+        if h.get(key):
+            e[name] = True
     if h.get("os") is not None:
         e["os"] = h["os"]
     for key in ("og", "kr"):
@@ -437,24 +442,37 @@ def rate_hour(cfg, h):
     out = bewerten(cfg, e, fertig)
     out = {"t": iso(h["t"]), **out, "quelle_basis": h.get("quelle_base"), "quelle_sicht": h.get("quelle_vis")}
     wind = e.get("w")
-    if wind and wind.get("z") and wind.get("e") and out["level"] < 3:
+    if wind and wind.get("z") and wind.get("e") and out["level"] < 3:        # nicht bei Nacht oder unbekannt
         # fuer den Tendenzpfeil: dieselbe Stunde ohne Ensemble (sonst wechselt die Stufe allein durch den Tageswechsel)
         o = bewerten(cfg, {**e, "w": {**wind, "z": False}})
         if (o["level"], o["p_gruen"], o["p_nicht_rot"]) != (out["level"], out["p_gruen"], out["p_nicht_rot"]):
             out["oe"] = [o["level"], o["p_gruen"], o["p_nicht_rot"]]
-    if out["level"] < 3:
+    if out["level"] != 3:
         out["e"] = e
     return out
 
 
 def p_ueber(dist, grenze, abschlag):
-    """p_ge mit Abschlag fuer die Klasse direkt ueber der Grenze: deren Werte liegen nah am Minimum, "sicher" sind sie nicht."""
+    """p_ge mit Abschlag fuer die Werte direkt ueber der Grenze: sie liegen nah am Minimum, "sicher" sind sie nicht. Betroffen ist der
+    Teil der Klasse, in der die Grenze liegt, oberhalb der Grenze (liegt die Grenze auf einem Klassenrand: die ganze Klasse darueber)."""
     p = dist.p_ge(grenze)
     for i, pi in enumerate(dist.p):
         a, b = dist._bin(i)
-        if a == grenze and b is not None:
-            p -= abschlag * pi
+        if b is not None and a <= grenze < b:
+            p -= abschlag * pi * (b - grenze) / (b - a)
     return max(0.0, p)
+
+
+def gemeinsam(cfg, *xs):
+    """Chance, dass alle Kriterien zugleich erfuellt sind. Sie haengen zusammen, deshalb ist das reine Produkt zu streng: es wird um
+    korrelation_rho * korrelation_anteil zum schwaechsten Kriterium gezogen. None = unbewertet. Gespiegelt in regeln.js."""
+    r, kleinstes = 1.0, None
+    for x in xs:
+        if x is not None:
+            r *= x
+            kleinstes = x if kleinstes is None else min(kleinstes, x)
+    k = cfg["stufen"].get("korrelation_rho", 0.0) * cfg["stufen"].get("korrelation_anteil", 0.0)
+    return r if kleinstes is None else r + k * (kleinstes - r)
 
 
 def bewerten(cfg, e, wind_fertig=None):
@@ -477,29 +495,25 @@ def bewerten(cfg, e, wind_fertig=None):
     pvn = p_ueber(vis, y["sicht_km"], ab) if vis else None
     pwg, pwn = (wind[0], wind[1]) if wind else (None, None)
 
-    def prod(*xs):
-        r = 1.0
-        for x in xs:
-            if x is not None:
-                r *= x
-        return r
-
     # Chance (Ausgabe): mit Ensemble-Abwertung. Status: Wind zaehlt nur ueber seine Stufe (siehe wind_probs).
-    p_green = prod(pbg, pvg, pwg)
-    p_nr = prod(pbn, pvn, pwn)
     stufe_wind = wind[2] if wind else None
     info = wind[5] if wind and len(wind) > 5 else None
-    stufe_nds, gruende_nds = niederschlag(cfg, e.get("r"))
-    f_nds = niederschlag_faktor(cfg, e.get("r"), gruende_nds)
-    p_green, p_nr = p_green * (stufe_nds == 0), p_nr * f_nds
     code = nebel_code(cfg, e.get("r"))
     nebel = e["f"] if "f" in e else 2 if code is not None else 0      # Klasse aus dem Punktescore, sonst allein der Wettercode
+    schlecht = bool(nebel) or any(p is not None and p < st["p_gruen_min"] for p in (pbg, pvg))
+    stufe_nds, gruende_nds = niederschlag(cfg, e.get("r"), schlecht)
+    f_nds = niederschlag_faktor(cfg, e.get("r"), gruende_nds)
+    p_green = gemeinsam(cfg, pbg, pvg, pwg, float(stufe_nds == 0))
+    p_nr = gemeinsam(cfg, pbn, pvn, pwn, f_nds)
+    hart = cfg["platzrunde"]["niederschlag"]["p_nicht_rot_max_hart"] if stufe_nds == 2 else None
+    if hart is not None:                                   # harte Rotregel: Zahl und Farbe passen zusammen
+        p_nr = min(p_nr, hart)
     if nebel == 2:                                         # hohes Nebelrisiko: Sicht unter jedem Minimum, Rest-Unsicherheit bleibt
         p_green, p_nr = 0.0, min(p_nr, cfg["platzrunde"]["nebel"]["p_nicht_rot_max"])
     elif nebel == 1:
         p_green *= 0.5
-    s_green = prod(pbg, pvg, None if stufe_wind is None else float(stufe_wind == 0), float(stufe_nds == 0))
-    s_nr = prod(pbn, pvn, None if stufe_wind is None else float(stufe_wind <= 1), float(stufe_nds <= 1))
+    s_green = gemeinsam(cfg, pbg, pvg, None if stufe_wind is None else float(stufe_wind == 0), float(stufe_nds == 0))
+    s_nr = gemeinsam(cfg, pbn, pvn, None if stufe_wind is None else float(stufe_wind <= 1), float(stufe_nds <= 1))
 
     if nebel == 2:
         s_green, s_nr = 0.0, 0.0
@@ -597,6 +611,13 @@ def bewerten(cfg, e, wind_fertig=None):
         if (e.get("os") is not None and level != e["os"] and not e.get("og")) or (level == 0 and lead <= 1 and e.get("kr")):
             sich = "wahrscheinlich"
 
+    fehlt = bool(e.get("x")) and level != 3                # Wind oder Niederschlag fehlen: nie besser als zuvor, Rot bleibt
+    if fehlt:
+        level = 2 if level == 2 or e.get("xr") else 4
+        sich = "unklar"
+        gruende = [x for x in gruende if x["art"] != "unsicher"]
+        gruende.append({"art": "daten", "stufe": 2 if level == 2 else 1, "text": "Wind oder Niederschlag fehlen (Open-Meteo)"})
+
     if level == 2:                                         # rot (egal aus welcher Quelle): angezeigte Chance gedeckelt
         deckel = cfg["anzeige"]["chance_deckel_rot"] / 100.0
         p_green, p_nr = min(p_green, deckel), min(p_nr, deckel)
@@ -606,8 +627,8 @@ def bewerten(cfg, e, wind_fertig=None):
     out = {
         "lead_h": lead, "level": level, "level_name": LEVEL_NAMES[level],
         "sicherheit": sich, "nacht": night,
-        "p_gruen": None if night in ("dunkel", "tag_ausserhalb", "nachtflugverbot") else pround(p_green, lead, cfg),
-        "p_nicht_rot": None if night in ("dunkel", "tag_ausserhalb", "nachtflugverbot") else pround(p_nr, lead, cfg),
+        "p_gruen": None if level >= 3 else pround(p_green, lead, cfg),
+        "p_nicht_rot": None if level >= 3 else pround(p_nr, lead, cfg),
         "basis_klasse": bk, "sicht_klasse": vk,
         # Einzelgroessen mit Wahrscheinlichkeit (gleiche Rundung wie p_gruen: ab +3 h in 10-%-Schritten)
         "p_basis_ok": None if pbg is None or night == "dunkel" else pround(pbg, lead, cfg),
@@ -625,7 +646,7 @@ def bewerten(cfg, e, wind_fertig=None):
     if info and info["p_gelb"] is not None and level < 3:
         # fuer die Anzeige (Tooltip) und das Kalibrierungs-Log
         out["ens_p_gelb"], out["ens_p_rot"] = round(info["p_gelb"], 2), round(info["p_rot"], 2)
-        out["chance_basis"] = round(prod(pbn, pvn, info["pn_basis"]), 2)
+        out["chance_basis"] = round(gemeinsam(cfg, pbn, pvn, info["pn_basis"]), 2)
         if info["text"]:
             out["ens_text"] = info["text"]
     r = e.get("r") or {}
@@ -633,6 +654,9 @@ def bewerten(cfg, e, wind_fertig=None):
         out["niederschlag_pct"] = int(round(r["pp"]))
     if r.get("mm"):
         out["niederschlag_mm"] = round(r["mm"], 1)
+    if hart is not None and out["p_nicht_rot"] is not None:
+        out["p_nicht_rot"] = min(out["p_nicht_rot"], hart)     # auch nach dem Runden
+        out["max_nr"] = hart                                   # gilt auch nach dem Mischen mit der Klimatologie (Karte)
     if f_nds < 1:
         out["nds_f"] = round(f_nds, 3)                     # Niederschlagsfaktor in p_nicht_rot (Zeitversatz, Fensterchance)
     return out
@@ -696,8 +720,12 @@ def compute_windows(hours, now, cfg, active_states=("tag",)):
         # Wahrscheinlichkeit, ueberhaupt >= 1 gruene bzw. nicht-rote Stunde zu bekommen (komonoton: max)
         p_any = max((h["p_gruen"] or 0) for h in hs) if hs else 0.0
         p_any_y = max((h["p_nicht_rot"] or 0) for h in hs) if hs else 0.0
+        # Stunden ohne Wind/Niederschlag: der Tag ist dann hoechstens eingeschraenkt; "offen" = sie koennten noch ein Fenster tragen
+        unbekannt = sum(1 for h in hs if h["level"] == 4)
+        min_h = cfg["fenster"].get("mindestlaenge_h", 2)
+        offen = bool(unbekannt) and any(len(b) >= min_h for b in _blocks(hs, lambda h: h["level"] in (0, 1, 4)))
         res.append({
-            "datum": d, "stunden_tag": len(hs),
+            "datum": d, "stunden_tag": len(hs), "n_unbekannt": unbekannt, "offen": offen,
             "gruen": _fmt_block(bg, "p_gruen", cfg) if bg else None,
             "gelb_oder_besser": _fmt_block(be, "p_nicht_rot", cfg) if be else None,
             "p_irgendwann_gruen": round(round(p_any / 0.1) * 0.1, 1),
@@ -711,8 +739,8 @@ def day_level(w, min_h=2):
     """Tagesstufe = Stufe des besten Fensters (wie fwutil.bestesFenster): gruener Abschnitt ab min_h Stunden, sonst
     nicht-roter Abschnitt ab min_h, sonst rot (ein kuerzeres Fenster lohnt nicht)."""
     g, y = w["gruen"], w["gelb_oder_besser"]
-    if g and g["stunden"] >= min_h:
+    if g and g["stunden"] >= min_h and not w.get("n_unbekannt"):
         return 0
-    if y and y["stunden"] >= min_h:
+    if (g and g["stunden"] >= min_h) or (y and y["stunden"] >= min_h):
         return 1
-    return 2
+    return 4 if w.get("offen") else 2

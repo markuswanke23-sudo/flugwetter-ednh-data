@@ -4,6 +4,8 @@ import numpy as np
 import fwconfig
 import iconmodel as im
 import metarlib as ml
+import os
+import json
 import plaetze
 import rating as rt
 
@@ -68,7 +70,7 @@ def test_eigener_metar_hebt_modellnebel_nur_am_eigenen_platz():
         c = plaetze.config_for(CFG, next(p for p in PLACES if p["icao"] == "EDDM"), pool)
         obs = ml.latest_per_station([{"icaoId": ic, "obsTime": int(now.timestamp()), "visib": "6+", "clouds": [], "rawOb": ic}], c, now.timestamp())
         ctx = {"cfg": c, "now": now, "obs": obs, "agg": ml.aggregate(obs, c), "model": model, "vis": {}, "om": {}, "ens": {},
-               "taf": {}, "dwd": {}, "sat": None, "webcam": None, "feedback": [], "gelernt": None}
+               "taf": {}, "dwd": {}, "sat": None, "webcam": None, "gelernt": None}
         return assess.build(ctx)["stunden"][0]["p_basis_ok"]
 
     assert jetzt("EDDM") >= 0.85          # eigener METAR: wolkenlos -> Modellnebel wird angehoben
@@ -105,3 +107,24 @@ def test_modus_vfr_nutzt_denselben_platz_wie_die_bewertung():
     cfg = fwconfig.load()
     for k in ("icao", "lat", "lon", "elev_m", "rwy_kurs", "pisten"):
         assert cfg["modi"]["vfr"]["platz"][k] == cfg["platz"][k], k
+
+
+def test_orange_grenze_folgt_der_platzrunde_je_platz():
+    cfg = fwconfig.load()
+    orte = {p["icao"]: p for p in plaetze.load()}
+    assert all(p.get("circuit_height_ft_agl") and p.get("circuit_quelle") and p.get("circuit_datum") for p in orte.values())
+    soll = {"EDNH": 1200, "EDMK": 1200, "EDMJ": 900, "EDTY": 1400, "EDNG": 1300, "EDMT": 1000, "EDJA": 1200}
+    for icao, ft in soll.items():
+        c = plaetze.config_for(cfg, orte[icao], [])
+        assert (c["platzrunde"]["gelb"], c["modi"]["vfr"]["gelb"]) == ({"basis_agl_ft": ft, "sicht_km": 3.0},) * 2, icao
+        assert c["platzrunde"]["gruen"]["basis_agl_ft"] == 1500 and c["modi"]["nvfr"]["gelb"] == cfg["modi"]["nvfr"]["gelb"]
+    assert plaetze.minima_je_platz(cfg, plaetze.load())["EDMJ"]["orange_ft"] == 900
+
+
+def test_datei_nennt_die_abgeleiteten_werte_des_hauptplatzes():
+    with open(os.path.join(os.path.dirname(fwconfig.__file__), "flugwetter_config.json"), encoding="utf-8") as f:
+        roh = json.load(f)
+    cfg = fwconfig.load()
+    assert roh["platzrunde"]["gelb"] == cfg["platzrunde"]["gelb"] and roh["modi"]["vfr"]["gelb"] == cfg["modi"]["vfr"]["gelb"]
+    haupt = next(p for p in plaetze.load() if p["icao"] == roh["platz"]["icao"])
+    assert roh["platz"]["circuit_height_ft_agl"] == haupt["circuit_height_ft_agl"] == 966

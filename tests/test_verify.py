@@ -1,4 +1,5 @@
 """Verifikation: Prognoselog gegen Beobachtung/Wahrheit, Kennzahlen, Modellvergleich."""
+import json
 from datetime import datetime, timedelta, timezone
 
 import fixtures as fx
@@ -18,8 +19,9 @@ def _flog(level, basis=3000, vis=9.0, leads=(1, 2, 3), p=0.9):
              "hours": [{"t": iso(T), "basis_ft": basis, "vis_km": vis, "level": level, "p_gruen": p, "p_nicht_rot": 0.95}]} for L in leads]
 
 
-def _run(tmp_path, ctx, flog, feedback=None, now=NOW):
-    return verify.run(str(tmp_path), CFG, ctx["obs"], flog, now, {}, agg=ctx["agg"], feedback=feedback or [], cmp_now=None)
+def _run(tmp_path, ctx, flog, webcam=None, now=NOW):
+    (tmp_path / "webcam_features.json").write_text(json.dumps(webcam or []), encoding="utf-8")
+    return verify.run(str(tmp_path), CFG, ctx["obs"], flog, now, {}, agg=ctx["agg"], cmp_now=None)
 
 
 def test_falsch_gruen_ersatz_wird_gezaehlt_aber_nicht_bewertet(tmp_path):
@@ -33,8 +35,8 @@ def test_falsch_gruen_ersatz_wird_gezaehlt_aber_nicht_bewertet(tmp_path):
 
 def test_ednh_wahrheit_hat_vorrang_vor_umgebungsersatz(tmp_path):
     ctx = make_ctx(NOW, BAD, n=4)
-    fb = [{"t": "2026-12-08T10:20Z", "platzrunde": "moeglich"}]                      # Pilot: EDNH offen, obwohl Umgebung Nebel
-    v = _run(tmp_path, ctx, _flog(0), fb)
+    wh = [{"t": "2026-12-08T10:10Z", "sicht_klasse": ">8"}]                          # Webcam: EDNH offen, obwohl Umgebung Nebel
+    v = _run(tmp_path, ctx, _flog(0), wh)
     kz = v["kennzahlen"]
     assert kz["falsch_gruen_ednh"] == {"n": 3, "rate": 0.0} and kz["falsch_gruen_umgebung_ersatz"]["n"] == 0
     f = kz["umgebung_schlecht_ednh_offen"]

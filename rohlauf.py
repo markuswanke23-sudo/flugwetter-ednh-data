@@ -50,7 +50,7 @@ def ctx_aus(ctx, roh, now):
             "model": {"base": roh["base"], "ring": roh.get("ring") or {}, "alter_h": None, "incomplete": False},
             "vis": {k: rt.Dist(vis.CLASS_EDGES, p, [tuple(a) for a in atome]) for k, (p, atome) in roh["vis"].items()},
             "vis_quelle": ctx.get("vis_quelle"), "om": roh["om"], "ens": {}, "taf": {}, "dwd": {}, "sat": None, "webcam": None,
-            "feedback": [], "gelernt": None}
+            "gelernt": None}
 
 
 class Speicher:

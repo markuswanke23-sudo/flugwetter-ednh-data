@@ -77,7 +77,7 @@ def test_ohne_referenz_ersatz_aus_verification_und_meldung():
     verif = {"stunden": {"2026-12-11T09:00Z": {"obs": {"vis": 8.0, "base": 3000}, "wahr": None},
                          "2026-12-11T10:00Z": {"obs": {"vis": 8.0, "base": 3000}, "wahr": "zu"}}}
     r = kb.auswerten(flog, verif, cfg_min(1))
-    assert r["herkunft"] == {"ersatz": 1, "pilot": 1}
+    assert r["herkunft"] == {"ersatz": 1, "webcam": 1}
     assert r["tabellen"][("heute", "nicht_rot", "nachbarn")]["n"] == 1 and r["tabellen"][("heute", "nicht_rot", "platz")]["n"] == 1
     assert "ref.vis_km" in kb.bericht(r)
 

@@ -3,7 +3,7 @@
 Vorhersage  forecast_log.json: p_gruen und p_nicht_rot je Stunde.
             heute     = gleicher Kalendertag wie die Ausgabe, Vorlauf 1-12 h (Vorlauf 0 kennt das METAR schon und zaehlt nicht)
             folgetage = Vortag oder frueher (nur hier zaehlt das ECMWF-Ensemble)
-Wahrheit    am Platz  = Pilot-Rueckmeldung, Webcam oder METAR des Platzes
+Wahrheit    am Platz  = Webcam oder METAR des Platzes
             Nachbarn  = METAR der Umgebung. Teils zirkulaer: dieselben Meldungen begrenzen die Vorhersage bis +12 h.
             Bewertet wird mit den Schwellen der Bewertung (Sicht, Basis, Wind). Niederschlag und Gewitter fehlen in der Wahrheit (PoP hat eine eigene Tabelle).
 Eine Trefferquote steht erst da, wenn der Bereich verifikation.min_stunden_je_bucket verschiedene Stunden hat.
@@ -15,6 +15,7 @@ from datetime import date, timedelta
 from zoneinfo import ZoneInfo
 
 import metarlib as ml
+import niederschlag_wahr
 import rating
 from fwutil import parse_iso
 
@@ -25,7 +26,7 @@ BERLIN = ZoneInfo("Europe/Berlin")
 ORDNER = "kalibrierung"
 HORIZONTE = (("heute", "Heute (Vorlauf 1-12 h)"), ("folgetage", "Folgetage (Vorhersage vom Vortag oder früher)"))
 STUFEN = (("nicht_rot", "p_nicht_rot", "Chance mind. eingeschränkt"), ("gruen", "p_gruen", "Chance fliegbar"))
-ORTE = (("platz", "Wahrheit am Platz (Pilot, Webcam, METAR am Platz)"), ("nachbarn", "Wahrheit Nachbar-METAR (teils zirkulär)"))
+ORTE = (("platz", "Wahrheit am Platz (Webcam, METAR am Platz)"), ("nachbarn", "Wahrheit Nachbar-METAR (teils zirkulär)"))
 
 
 def stunde(t):
@@ -54,8 +55,8 @@ def fliegbar(ref, cfg):
 
 
 def wahrheit(flog, verif, cfg):
-    """{Stunde: {"nicht_rot": bool, "gruen": bool|None, "herkunft": 'log'|'ersatz'|'pilot', "ort": 'platz'|'nachbarn'}}
-    'ersatz': nur Sicht/Basis aus verification.json; 'pilot' (Rueckmeldung/Webcam): offen oder zu, ohne Gruen/Gelb."""
+    """{Stunde: {"nicht_rot": bool, "gruen": bool|None, "herkunft": 'log'|'ersatz'|'webcam', "ort": 'platz'|'nachbarn'}}
+    'ersatz': nur Sicht/Basis aus verification.json; 'webcam': offen oder zu, ohne Gruen/Gelb."""
     platz = cfg["platz"].get("icao")
     out = {}
 
@@ -69,14 +70,14 @@ def wahrheit(flog, verif, cfg):
             if st is not None:
                 setze(stunde(T), st, "ersatz", "nachbarn")
         if wahr in ("offen", "zu"):
-            out[stunde(T)] = {"nicht_rot": wahr == "offen", "gruen": False if wahr == "zu" else None, "herkunft": "pilot", "ort": "platz"}
+            out[stunde(T)] = {"nicht_rot": wahr == "offen", "gruen": False if wahr == "zu" else None, "herkunft": "webcam", "ort": "platz"}
     for e in flog:
         ref = e.get("ref")
         if not ref or not ref.get("t"):
             continue
         k = stunde(ref["t"])
         st = stufe(ref, cfg)
-        if st is not None and (out.get(k) or {}).get("herkunft") != "pilot":
+        if st is not None and (out.get(k) or {}).get("herkunft") != "webcam":
             setze(k, st, "log", "platz" if platz in (ref.get("quelle") or []) else "nachbarn")
     return out
 
@@ -121,7 +122,33 @@ def regen_auswerten(flog, min_stunden):
     return {"n": len(paare), "stunden": len({x[2] for x in paare}), "zeilen": zeilen}
 
 
-def auswerten(flog, verif, cfg):
+def pop_gegen_menge(flog, beob, min_stunden):
+    """PoP im Log (Vorlauf ab 1 h) gegen gefallenen Niederschlag je Quelle. Die Vorhersage einer Stunde nimmt den hoeheren Wert von
+    Stundenanfang und -ende, deshalb zaehlt die groessere Menge der Stunde davor und danach."""
+    out = {}
+    for quelle in ("station", "radar"):
+        mengen = {stunde(t): mm for t, mm in (beob or {}).get(quelle, {}).items()}
+        paare = []
+        for e in flog:
+            for h in e["hours"]:
+                k = stunde(h["t"])
+                werte = [mengen[x] for x in (k, k + 1) if x in mengen]
+                if h.get("niederschlag_pct") is None or len(werte) < 2 or (parse_iso(h["t"]) - parse_iso(e["issued"])).total_seconds() < 1800:
+                    continue
+                paare.append((h["niederschlag_pct"], max(werte), k))
+        zeilen = []
+        for a, b in REGEN_BUCKETS:
+            teil = [x for x in paare if a <= x[0] <= b]
+            st = len({x[2] for x in teil})
+            genug = bool(teil) and st >= min_stunden
+            zeilen.append({"bucket": f"{a}-{b}", "n": len(teil), "stunden": st, "pop_mittel": sum(x[0] for x in teil) / len(teil) if teil else None,
+                           "ab01": 100 * sum(x[1] >= 0.1 for x in teil) / len(teil) if genug else None,
+                           "ab03": 100 * sum(x[1] >= 0.3 for x in teil) / len(teil) if genug else None})
+        out[quelle] = {"n": len(paare), "stunden": len({x[2] for x in paare}), "zeilen": zeilen}
+    return out
+
+
+def auswerten(flog, verif, cfg, beob=None):
     w = wahrheit(flog, verif, cfg)
     min_stunden = cfg.get("verifikation", {}).get("min_stunden_je_bucket", 20)
     paare = {(h, s, o): [] for h, _ in HORIZONTE for s, _, _ in STUFEN for o, _ in ORTE}
@@ -153,6 +180,7 @@ def auswerten(flog, verif, cfg):
     mit_ref = [e["ref"] for e in flog if e.get("ref")]
     fehlt = [f for f in REF_FELDER if not any(f in r for r in mit_ref)]   # Feld vorhanden, Wert darf fehlen (keine Boeen)
     return {"stunden": len(stunden), "herkunft": herkunft, "min_stunden": min_stunden, "regen": regen_auswerten(flog, min_stunden),
+            "menge": pop_gegen_menge(flog, beob, min_stunden), "stationsname": (beob or {}).get("stationsname", "DWD"),
             "tabellen": {k: tabelle(v, min_stunden) for k, v in paare.items()},
             "ensemble": {**faktoren(ensemble), "stunden": len(ens_stunden)},
             "eintraege": len(flog), "eintraege_mit_ref": len(mit_ref), "fehlende_felder": fehlt,
@@ -165,7 +193,7 @@ def bericht(r):
     h = r["herkunft"]
     z = [f"Ausgaben im Log: {r['eintraege']}" + (f" ({r['zeitraum'][0]} bis {r['zeitraum'][1]})" if r["zeitraum"] else "")
          + f", davon {r['eintraege_mit_ref']} mit Referenzbeobachtung.",
-         f"Geprüfte Stunden: {r['stunden']} (Referenz: {h.get('log', 0)} voll, {h.get('ersatz', 0)} nur Sicht/Basis, {h.get('pilot', 0)} Pilot/Webcam).",
+         f"Geprüfte Stunden: {r['stunden']} (Referenz: {h.get('log', 0)} voll, {h.get('ersatz', 0)} nur Sicht/Basis, {h.get('webcam', 0)} Webcam).",
          f"Trefferquote erst ab {r['min_stunden']} verschiedenen Stunden je Bereich; darunter „zu wenig“.",
          "Niederschlag und Gewitter sind in der Wahrheit der Trefferquote nicht enthalten (eigene Tabelle unten)."]
     if r["fehlende_felder"]:
@@ -197,8 +225,21 @@ def bericht(r):
         for x in ns["zeilen"]:
             quote = f"{x['gemeldet']:.0f} %" if x["gemeldet"] is not None else "zu wenig" if x["n"] else "-"
             z.append(f"| {x['bucket']} % | {x['n']} | {x['stunden']} | " + ("-" if x["pop_mittel"] is None else f"{x['pop_mittel']:.0f} %") + f" | {quote} |")
+    for quelle, titel in (("station", f"DWD-Station {r['stationsname']}"), ("radar", "Radar RADOLAN RW am Platz")):
+        m = r["menge"][quelle]
+        z += ["", f"## Niederschlag: Wahrscheinlichkeit gegen {titel}", "",
+              f"{m['n']} Vorhersagen zu {m['stunden']} Stunden. Ereignis: Menge in der Stunde davor oder danach."]
+        if m["n"]:
+            z += ["", "| PoP | Vorhersagen | Stunden | PoP im Mittel | ab 0,1 mm/h | ab 0,3 mm/h |", "|---|---|---|---|---|---|"]
+            for x in m["zeilen"]:
+                q = lambda v: f"{v:.0f} %" if v is not None else "zu wenig" if x["n"] else "-"
+                z.append(f"| {x['bucket']} % | {x['n']} | {x['stunden']} | " + ("-" if x["pop_mittel"] is None else f"{x['pop_mittel']:.0f} %")
+                         + f" | {q(x['ab01'])} | {q(x['ab03'])} |")
+        else:
+            z += ["", "Noch nicht belegt: keine Daten."]
+    z += ["", "Quelle Niederschlag: Deutscher Wetterdienst, CC BY 4.0."]
     e = r["ensemble"]
-    z += ["", "## ECMWF-Ensemble (Folgetage, Stunden mit Läufen über der Rotgrenze)", "",
+    z += ["", "## Ensemble-Mitglieder (Folgetage, Stunden mit Mitgliedern über der Rotgrenze)", "",
           f"{e['n']} Vorhersagen zu {e['stunden']} Stunden."]
     if e["stunden"] >= r["min_stunden"]:
         z.append("Brier-Score je `abwertung_faktor` (kleiner ist besser): " + " · ".join(f"{f:g}: {b:.3f}" for f, b in e["brier"].items()))
@@ -233,7 +274,8 @@ def schreiben(ordner, cfg, heute):
         return None
     os.makedirs(os.path.join(ordner, ORDNER), exist_ok=True)
     pfad = os.path.join(ordner, ORDNER, f"kalibrierung-{heute.isoformat()}.md")
-    text = f"# Trefferquote der Vorhersage, Stand {heute.strftime('%d.%m.%Y')}\n\n" + bericht(auswerten(flog, lade(ordner, "verification.json", {}), cfg)) + "\n"
+    r = auswerten(flog, lade(ordner, "verification.json", {}), cfg, niederschlag_wahr.lade(ordner))
+    text = f"# Trefferquote der Vorhersage, Stand {heute.strftime('%d.%m.%Y')}\n\n" + bericht(r) + "\n"
     with open(pfad, "w", encoding="utf-8", newline="\n") as f:
         f.write(text)
     return pfad

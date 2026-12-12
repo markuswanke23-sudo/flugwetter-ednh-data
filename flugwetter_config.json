@@ -5,18 +5,21 @@
   "platz": {
     "icao": "EDNH", "name": "Bad Wörishofen",
     "lat": 48.0163, "lon": 10.616, "elev_m": 620,
-    "rwy_kurs": 82, "pisten": ["08", "26"], "laenge_m": 805, "rwy_quelle": "AIP VFR Deutschland (DFS) AD 2, Ausgabe 10.12.2026: 078/258° missweisend + Deklination WMM2025 4,2° Ost", "rwy_stand": "2026-12-12"
+    "rwy_kurs": 82, "pisten": ["08", "26"], "laenge_m": 805, "rwy_quelle": "AIP VFR Deutschland (DFS) AD 2, Ausgabe 10.12.2026: 078/258° missweisend + Deklination WMM2025 4,2° Ost", "rwy_stand": "2026-12-12",
+    "circuit_height_ft_agl": 966, "circuit_quelle": "AIP VFR (DFS), Sichtflugkarte EDNH vom 19.03.2026: Platzrunde 3000 ft MSL, Platzhoehe 2034 ft", "circuit_datum": "2026-03-19"
   },
 
   "platzrunde": {
+    "_hinweis_minima": "Basis orange = Platzrundenhoehe des Platzes (circuit_height_ft_agl, plaetze.json) + orange_ueber_platzrunde_ft, auf volle 100 ft aufgerundet; Sicht orange = sicht_orange_km. Beides traegt fwconfig.platz_minima() in gelb ein, die Werte unten gelten fuer den Hauptplatz.",
+    "platzrunde_standard_ft_agl": 1000, "orange_ueber_platzrunde_ft": 200, "sicht_orange_km": 3.0,
     "gruen": { "basis_agl_ft": 1500, "sicht_km": 5.0 },
-    "gelb":  { "basis_agl_ft": 1000, "sicht_km": 1.5 },
+    "gelb":  { "basis_agl_ft": 1200, "sicht_km": 3.0 },
     "nebel": { "_hinweis": "Punktescore je Stunde (nebel.py): ab hoch_ab nicht fliegbar, ab mittel_ab hoechstens eingeschraenkt und Chance fliegbar halbiert. Wettercode 45/48 zaehlt als hoch, ausser Sicht >= sicht_km und Spread >= code_ohne_sicht_spread_k (dann mittel).", "wettercodes": [45, 48], "p_nicht_rot_max": 0.3,
       "punkte": { "spread_eng": 3, "spread": 1, "wind": 1, "klare_nacht": 1, "inversion": 1, "sicht": 2, "code": 2, "referenz": 0 }, "hoch_ab": 6, "mittel_ab": 5,
       "spread_eng_k": 1.5, "spread_k": 3.0, "wind_kt": 4, "klar_wolken_pct": 30, "sicht_km": 5.0, "code_ohne_sicht_spread_k": 3.0, "aufloesung_fruehestens_uhr": 12 },
-    "wind": { "seitenwind_gut_kt": 10, "seitenwind_kt": 15, "boeen_gut_kt": 20, "boeen_kt": 25, "spanne_gut_kt": 8, "spanne_kt": 12, "ensemble_anteil_status": 0.5, "abwertung_faktor": 1.0, "hinweis_ab_anteil": 0.2, "ensemble_max_alter_h": 12 },
-    "niederschlag": { "_hinweis": "Wahrscheinlichkeit bis gut_bis_pct gut, bis eingeschraenkt_bis_pct eingeschraenkt, darueber nicht fliegbar; Menge ab rot_ab_mm_h nicht fliegbar; Gewitter (Wettercode 95-99 oder CAPE ab gewitter_cape_ab_jkg bei Niederschlag ab gewitter_cape_ab_pct %) nicht fliegbar. Gefrierender Niederschlag (gefrierend_wettercodes) immer nicht fliegbar; Schnee und Schneeregen mindestens eingeschraenkt, ab schnee_rot_ab_mm_h (Wasseraequivalent) nicht fliegbar. Bis art_temp_bis_c ergibt auch der Schneefall des Modells die Art. schauer_korrelation: Fensterchance rechnet mit P(trocken) = Produkt(1 - PoP) hoch n^-schauer_korrelation (0,5 = 1/Wurzel n; 0 = unabhaengig).",
-      "gut_bis_pct": 20, "eingeschraenkt_bis_pct": 60, "rot_ab_mm_h": 1.0, "gewitter_wettercode_ab": 95, "gewitter_wettercode_bis": 99, "gewitter_cape_ab_jkg": 500, "gewitter_cape_ab_pct": 30, "pop_abzug_faktor": 0.4,
+    "wind": { "seitenwind_gut_kt": 10, "seitenwind_kt": 15, "boeen_gut_kt": 20, "boeen_kt": 25, "spanne_gut_kt": 10, "spanne_kt": 12, "ensemble_anteil_status": 0.5, "abwertung_faktor": 1.0, "hinweis_ab_anteil": 0.2, "ensemble_max_alter_h": 12 },
+    "niederschlag": { "_hinweis": "Wahrscheinlichkeit bis gut_bis_pct gut, darueber eingeschraenkt; ueber eingeschraenkt_bis_pct nur zusammen mit Menge ab niederschlag_rot_mit_pop_mm_h, mit Schnee/gefrierendem Niederschlag/Gewitter oder wenn Basis/Sicht schon eingeschraenkt sind nicht fliegbar; Menge ab rot_ab_mm_h nicht fliegbar; harte Rotregeln deckeln p_nicht_rot bei p_nicht_rot_max_hart; Gewitter (Wettercode 95-99 oder CAPE ab gewitter_cape_ab_jkg bei Niederschlag ab gewitter_cape_ab_pct %) nicht fliegbar. Gefrierender Niederschlag (gefrierend_wettercodes) immer nicht fliegbar; Schnee und Schneeregen mindestens eingeschraenkt, ab schnee_rot_ab_mm_h (Wasseraequivalent) nicht fliegbar. Bis art_temp_bis_c ergibt auch der Schneefall des Modells die Art. schauer_korrelation: Fensterchance rechnet mit P(trocken) = Produkt(1 - PoP) hoch n^-schauer_korrelation (0,5 = 1/Wurzel n; 0 = unabhaengig).",
+      "gut_bis_pct": 20, "eingeschraenkt_bis_pct": 60, "rot_ab_mm_h": 1.0, "niederschlag_rot_mit_pop_mm_h": 0.3, "p_nicht_rot_max_hart": 0.35, "gewitter_wettercode_ab": 95, "gewitter_wettercode_bis": 99, "gewitter_cape_ab_jkg": 500, "gewitter_cape_ab_pct": 30, "pop_abzug_faktor": 0.4,
       "gefrierend_wettercodes": [56, 57, 66, 67], "schnee_wettercodes": [71, 72, 73, 74, 75, 76, 77, 85, 86], "schneeregen_wettercodes": [68, 69], "schnee_rot_ab_mm_h": 0.5, "art_temp_bis_c": 2.0, "schauer_korrelation": 0.5 },
     "teilstunde_max_stufe": "gelb"
   },
@@ -29,6 +32,9 @@
     "p_nicht_rot_min": 0.50,
     "p_belegt_min": 0.85,
     "p_wahrscheinlich_min": 0.65,
+    "_hinweis_korrelation": "Schlechtes Wetter kommt gemeinsam: Chance = Produkt + k * (schwaechstes Kriterium - Produkt), k = korrelation_rho * korrelation_anteil. rho aus Beobachtungen EDJA, EDMA, ETSL, Kempten, Okt-Maerz ab 2016 (tools/analyse/stapelung_rho.py); angewendet wird nur ein Teil (korrelation_anteil).",
+    "korrelation_rho": 0.41,
+    "korrelation_anteil": 0.5,
     "runde_p_ab_lead_h": 3,
     "runde_p_schritt": 0.10
   },
@@ -153,8 +159,22 @@
 
   "fenster": { "_hinweis": "Bestes Fenster: Abschnitte ab mindestlaenge_h Stunden gehen kuerzeren vor; Einzelstunden nur, wenn es keinen laengeren Abschnitt gibt. Gilt auch fuer die Tagesstufe.", "p_methode": "mittel", "max_tage": 5, "mindestlaenge_h": 2, "laenge_deckel_h": 3 },
 
-  "feedback": { "github_repo": "markuswanke23-sudo/flugwetter-ednh-data", "aufbewahren_tage": 30 },
 
+  "mosmix": {
+    "_hinweis": "DWD MOSMIX-L, nur ins Prognose-Log (keine Anzeige, keine Bewertung). Quelle: Deutscher Wetterdienst, CC BY 4.0.",
+    "url": "https://opendata.dwd.de/weather/local_forecasts/mos/MOSMIX_L/single_stations/{id}/kml/MOSMIX_L_LATEST_{id}.kmz",
+    "stationen": ["P919", "10856", "10947", "10946", "10852"],
+    "elemente": ["VV", "wwM", "N05", "N", "TTT", "Td", "FF"],
+    "stunden": 48,
+    "quelle": "Deutscher Wetterdienst, CC BY 4.0"
+  },
+  "niederschlag_beobachtung": {
+    "_hinweis": "Gefallener Niederschlag fuer den Wochenbericht: DWD-Station Buchloe (9,6 km, ueber Bright Sky) und Radar RADOLAN RW am Platz. Quelle: Deutscher Wetterdienst, CC BY 4.0.",
+    "station": "02387",
+    "name": "Buchloe",
+    "station_url": "https://api.brightsky.dev/weather?dwd_station_id={id}&date={von}&last_date={bis}&tz=UTC",
+    "radar_url": "https://opendata.dwd.de/climate_environment/CDC/grids_germany/hourly/radolan/recent/asc/RW-{tag}.tar.gz"
+  },
   "verifikation": {
     "log_stunden": 12,
     "min_vergleichswerte": 6,
@@ -198,6 +218,8 @@
     "ha_info_min": 95,
     "max_alter_modell_h": 7,
     "max_alter_om_h": 6,
+    "_hinweis_om_heute": "Fuer heute gilt ein kuerzerer Open-Meteo-Zwischenspeicher: aeltere Werte zaehlen nur fuer die Folgetage, die heutigen Stunden sind dann grau (unbekannt).",
+    "max_alter_om_heute_h": 3,
     "kritische_quellen": ["modell", "metar"]
   },
 
@@ -220,7 +242,7 @@
       "name": "VFR",
       "platz": { "icao": "EDNH", "name": "Bad Wörishofen", "lat": 48.0163, "lon": 10.616, "elev_m": 620, "rwy_kurs": 82, "pisten": ["08", "26"] },
       "gruen": { "basis_agl_ft": 1500, "sicht_km": 5.0 },
-      "gelb":  { "basis_agl_ft": 1000, "sicht_km": 1.5 },
+      "gelb":  { "basis_agl_ft": 1200, "sicht_km": 3.0 },
       "zeit": "tag",
       "stunden_von": 8, "stunden_bis": 21
     },

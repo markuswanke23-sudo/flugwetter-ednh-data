@@ -1,7 +1,7 @@
 """Verifikation (Phase 4): jede Prognose (0-12 h) wird mit Zeitstempel geloggt und stuendlich gegen die Beobachtung geprueft.
 
 Wahrheit (stark -> schwach):
-  1. EDNH-Wahrheit: Pilot-Rueckmeldung (+-45 min) bzw. absolute Webcam-Auswertung (+-20 min)  -> 'offen' / 'zu'
+  1. EDNH-Wahrheit: absolute Webcam-Auswertung (+-20 min)  -> 'offen' / 'zu'
   2. Umgebungs-Ersatz: aus den Nachbar-METAR (Sicht/Basis, auf EDNH umgerechnet) -> Stufe nur nach Sicht+Basis ('cv').
      Der Ersatz ist ungenau (EDNH kann besser sein); er wird deshalb getrennt ausgewiesen und nie mit EDNH-Wahrheit vermischt.
 Kennzahlen: falsch-Gruen-Rate (Ziel < 5 %), falsch-Rot-Rate, Trefferquote 'Umgebung schlecht / EDNH offen', Fehler je Vorlaufzeit,
@@ -99,7 +99,7 @@ def forecasts_for(T, flog, cfg):
             continue
         for h in e["hours"]:
             if h["t"] == iso(T):
-                if h["level"] == 3:
+                if h["level"] >= 3:
                     break
                 cv = cv_level(h.get("vis_km"), h.get("basis_ft"), cfg) if (h.get("vis_km") is not None or h.get("basis_ft") is not None) else None
                 prev = out.get(lead)
@@ -156,7 +156,7 @@ def kennzahlen(stunden, cfg, now, tage=30):
     treffer = sum(1 for r in fall if (r[2][0] == 0) == (r[4] == "offen"))
     out["umgebung_schlecht_ednh_offen"] = {"n": len(fall), "n_ednh_offen": sum(1 for r in fall if r[4] == "offen"), "stunden_ohne_wahrheit": ohne,
                                            "trefferquote": _rate(treffer, len(fall)) if len(fall) >= 10 else None,
-                                           "hinweis": "Treffer = Prognose gruen genau dann, wenn EDNH laut Rueckmeldung/Webcam fliegbar war"}
+                                           "hinweis": "Treffer = Prognose gruen genau dann, wenn EDNH laut Webcam fliegbar war"}
 
     # Nebel/Dunst-Lagen: wie oft wurde 'nicht gruen' vorhergesagt?
     nb = [r for r in rows if r[3].get("fog") or (r[3].get("vis") is not None and r[3]["vis"] < 5.0)]
@@ -246,7 +246,7 @@ def model_report(fehler, now):
 
 
 # ------------------------------------------------------------------ Hauptfunktion
-def run(out_dir, cfg, obs, flog, now, bew, agg=None, feedback=None, cmp_now=None):
+def run(out_dir, cfg, obs, flog, now, bew, agg=None, cmp_now=None):
     p = os.path.join(out_dir, "verification.json")
     v = _load(p, {})
     stunden = v.get("stunden", {})
@@ -262,9 +262,9 @@ def run(out_dir, cfg, obs, flog, now, bew, agg=None, feedback=None, cmp_now=None
                 s = stunden.setdefault(iso(T), {})
                 s["obs"] = ob
                 s["f"] = {str(k): x for k, x in f.items()}
-    for Ts, s in stunden.items():                         # Wahrheit nachtragen (Rueckmeldung kommt oft spaeter)
+    for Ts, s in stunden.items():                         # Wahrheit nachtragen
         if (now - parse_iso(Ts)).total_seconds() < 8 * 3600:
-            s["wahr"] = learn.truth_at(parse_iso(Ts), feedback, wh, cfg)
+            s["wahr"] = learn.truth_at(parse_iso(Ts), wh)
     cut = iso(now - timedelta(days=45))
     stunden = {k: x for k, x in stunden.items() if k >= cut}
     kz = kennzahlen(stunden, cfg, now)

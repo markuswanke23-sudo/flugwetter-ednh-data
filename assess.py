@@ -2,7 +2,7 @@
 
 Grundlage ist das Modell am Platzpunkt (ICON-D2/EU + Sichtkalibrierung). Meldet der Platz selbst METAR, hat es Vorrang fuer die laufende
 und die naechste Stunde. Meldungen anderer Plaetze aendern die Stufe nicht; sie liefern nur den Umland-Hinweis.
-Beobachtungen am Platz selbst (Webcam, Pilot-Rueckmeldung) koennen die Werte deckeln.
+Beobachtungen am Platz selbst (Webcam) koennen die Werte deckeln.
 """
 from datetime import timedelta
 
@@ -126,18 +126,6 @@ def local_evidence(ctx):
             notes.append(f"Satellit: {ic}-Pixel wolkenfrei ({sat.get('alter_min', '?')} min alt)")
         elif e is not None and e.get("wolke") and (e.get("top_m") is None or e["top_m"] <= 3500):
             against.append({"quelle": "satellit", "text": f"Satellit: Wolke über {ic} (Top {int(e['top_m'])} m)" if e.get("top_m") else f"Satellit: Wolke über {ic}", "aspekt": "basis", "alter_min": sat.get("alter_min")})
-    for fb in ctx.get("feedback") or []:
-        age = (now - parse_iso(fb["t"])).total_seconds() / 60
-        if 0 <= age <= 90:
-            p = fb.get("platzrunde")
-            if p == "moeglich":
-                vis_for.append({"quelle": "feedback", "text": f"Pilot-Rückmeldung {int(age)} min alt: fliegbar", "alter_min": int(age)})
-                base_for.append(vis_for[-1])
-            elif p in ("nicht_moeglich", "eingeschraenkt"):
-                against.append({"quelle": "feedback", "text": f"Pilot-Rückmeldung {int(age)} min alt: {'nicht fliegbar' if p == 'nicht_moeglich' else 'eingeschränkt fliegbar'}", "aspekt": "beides", "alter_min": int(age)})
-                gy = cfg["platzrunde"]["gelb"] if p == "nicht_moeglich" else cfg["platzrunde"]["gruen"]
-                caps.append(("vis", gy["sicht_km"] - 0.01, "Pilot"))
-                caps.append(("base", gy["basis_agl_ft"] - 1, "Pilot"))
     g = ctx.get("gelernt")
     if g and g.get("ok"):          # gelernt je Lage der Nachbarplaetze: nur zur Information, kein Beleg
         notes.append(g["text"])
@@ -201,7 +189,7 @@ def comparison(ctx, jetzt):
                     "base_ednh_ft": None if o["base"] is None or o["base"] >= NONE_FT else o["base"]})
     worst = max((u["stufe"] for u in umg), default=None)
     zu = [u for u in umg if u["stufe"] >= 1]
-    ed = ["fliegbar", "eingeschränkt fliegbar", "nicht fliegbar", "Nacht"][jetzt["level"]]
+    ed = ["fliegbar", "eingeschränkt fliegbar", "nicht fliegbar", "Nacht", "unbekannt"][jetzt["level"]]
     platz = cfg["platz"]["name"]
     if jetzt["level"] in (1, 2) and zu and not jetzt.get("lokal", {}).get("fuer") and not jetzt.get("lokal", {}).get("gegen"):
         ed = "eingeschränkt fliegbar (unsicher)" if jetzt["level"] == 1 else ed
@@ -293,7 +281,7 @@ def build(ctx):
     fast = pts >= cfg["aufloesung"]["punkte_schnell"]
     b_rate = nc["basis_anstieg_aufloesung_ft_pro_h"] if fast else nc["basis_anstieg_ft_pro_h"]
     v_rate = nc["sicht_anstieg_aufloesung_km_pro_h"] if fast else nc["sicht_anstieg_km_pro_h"]
-    # Deckel nur aus Belegen am Platz selbst (Webcam, Pilot-Rueckmeldung)
+    # Deckel nur aus Belegen am Platz selbst (Webcam)
     extra_caps = {"vis": [], "base": []}
     for kind, val, src in ev["caps"]:
         if val is not None:
@@ -387,7 +375,10 @@ def build(ctx):
             nk = 0
         if nk == 2 and lokal_t.hour < nebel.VORMITTAG_BIS and not night_dunkel(night):
             neblig.add(lokal_t.date())
-        h = {"t": t, "lead": lead, "base": bd, "vis": vd, "nebel": nk, "nebel_text": ", ".join(merkmale) if nk else "", "wind_in": wind, "nds": nds, "night": night, "konflikt": konflikt, "blocker": blockers,
+        # ohne Wind oder Niederschlag keine Stufe besser als vorher: die Stunde wird grau, Rot bleibt (rating.bewerten)
+        fehlt = not om or om.get("wind_speed_10m") is None or om.get("precipitation") is None
+        h = {"t": t, "lead": lead, "daten_fehlen": fehlt, "rot_vorher": fehlt and k in (ctx.get("rot_vorher") or ()),
+             "base": bd, "vis": vd, "nebel": nk, "nebel_text": ", ".join(merkmale) if nk else "", "wind_in": wind, "nds": nds, "night": night, "konflikt": konflikt, "blocker": blockers,
              "belegt_ok": lead <= 1 and own is not None and not ev["widerspruch"], "quelle_base": qb, "quelle_vis": qv,
              "os": obs_level, "og": ev["vis_gate"] and ev["base_gate"]}
         out = rt.rate_hour(cfg, h)
@@ -437,7 +428,7 @@ def build(ctx):
         h.pop("_ring_text", None)
     bw = {d.isoformat(): [iso(v[0]), iso(v[1])] if v else None for d, v in w_by_day.items()}
     jetzt.pop("e", None)
-    return {"klima": fwconfig.klima(cfg["platz"]["icao"]), "stunden": hours, "rwy": rt.runways(cfg), "jetzt": jetzt, "tage": wins, "vergleich": vergleich, "bcmt_ecet": bw,
+    return {"om_stand": ctx.get("om_stand"), "klima": fwconfig.klima(cfg["platz"]["icao"]), "stunden": hours, "rwy": rt.runways(cfg), "jetzt": jetzt, "tage": wins, "vergleich": vergleich, "bcmt_ecet": bw,
             "ensemble": {"ok": bool(ctx.get("ens"))}, "obs_stufe": obs_level, "aufloesung": {"punkte": pts, "schnell": fast, "gruende": why_diss},
             "umland_hinweis": hinweis,
             "deckel": {"basis_ft": None if own_base is None or own_base >= NONE_FT else round(own_base), "sicht_km": None if own_vis is None else round(own_vis, 1),
@@ -511,17 +502,16 @@ def build_mode(ctx, mode_key):
     cfg_m = dict(ctx["cfg"])
     cfg_m["platz"] = {**ctx["cfg"]["platz"], **mcfg["platz"]}
     cfg_m["platzrunde"] = {**ctx["cfg"]["platzrunde"], "gruen": mcfg["gruen"], "gelb": mcfg["gelb"]}
-    ctx_m = {**ctx, "cfg": cfg_m, "_zeit": mcfg.get("zeit", "tag"), "_schluss_uhr": mcfg.get("schluss_uhr", 23),
+    ctx_m = {**ctx, "cfg": cfg_m, "_zeit": mcfg.get("zeit", "tag"), "_schluss_uhr": mcfg.get("schluss_uhr", 23), "rot_vorher": ctx.get("rot_vorher_nvfr"),
              }
     if mcfg["platz"].get("icao") != ctx["cfg"]["platz"].get("icao"):
-        # Fremdplatz (z. B. EDJA bei NVFR): direkte Platz-METAR nutzen, keine EDNH-Webcam/Feedback uebernehmen
+        # Fremdplatz (z. B. EDJA bei NVFR): direkte Platz-METAR nutzen, keine EDNH-Webcam uebernehmen
         icao = mcfg["platz"]["icao"]
         direct = [o for o in (ctx.get("obs") or []) if o["ic"] == icao]
         # eigene Meldung: Basis ueber dem eigenen Platz (nicht auf den Hauptplatz umgerechnet); sonst die Nachbarn mit den NVFR-Schwellen
         ctx_m["obs"] = direct + [o for o in ctx.get("obs") or [] if o["ic"] != icao]
         ctx_m["agg"] = ml.aggregate([{**direct[0], "base": direct[0]["base_agl"], "in_filter": True}] if direct else ctx.get("obs") or [], cfg_m)
         ctx_m["webcam"] = None
-        ctx_m["feedback"] = []
         ctx_m["gelernt"] = None
     elif ctx.get("obs") is not None:
         ctx_m["agg"] = ml.aggregate(ctx["obs"], cfg_m)

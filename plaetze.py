@@ -1,7 +1,7 @@
 """Volle Bewertung fuer alle weiteren Plaetze, mit derselben Logik wie EDNH -> <ausgabe>/plaetze/<ICAO>.json.
 
 Je Platz: ICON-D2/EU-Basis aus den eigenen Gitterzellen (iconmodel.EXTRA), Open-Meteo fuer Wind und Sicht, METAR/TAF
-(eigener METAR, sonst Nachbarplaetze). Webcam, Satellit, DWD-Stationen, Pilot-Rueckmeldung und Lernkorrektur gibt es
+(eigener METAR, sonst Nachbarplaetze). Webcam, Satellit, DWD-Stationen und Lernkorrektur gibt es
 nur fuer EDNH. Die Dateien werden vom Workflow ohne Versionsgeschichte veroeffentlicht (Zweig 'plaetze').
 """
 import copy
@@ -12,6 +12,7 @@ import time
 from datetime import datetime, timedelta, timezone
 
 import assess
+import fwconfig
 import iconmodel as im
 import metarlib as ml
 import net
@@ -71,9 +72,10 @@ def station_pool(cfg, places):
 
 
 def config_for(cfg, p, pool):
-    """Konfiguration mit diesem Platz als Bezugspunkt (Schwellen unveraendert)."""
+    """Konfiguration mit diesem Platz als Bezugspunkt; Basis orange folgt seiner Platzrundenhoehe (fwconfig.platz_minima)."""
     c = copy.deepcopy(cfg)
-    c["platz"] = {k: p[k] for k in ("icao", "name", "lat", "lon", "elev_m", "rwy_kurs", "rwy_kurs2", "referenz") if k in p}
+    c["platz"] = {k: p[k] for k in ("icao", "name", "lat", "lon", "elev_m", "rwy_kurs", "rwy_kurs2", "referenz", "circuit_height_ft_agl") if k in p}
+    fwconfig.platz_minima(c)
     for gruppe, werte in (p.get("minima") or {}).items():          # eigene Grenzen eines Platzes (plaetze.json "minima")
         c["platzrunde"][gruppe] = {**c["platzrunde"][gruppe], **werte}
     only = copy.deepcopy(cfg["stationen"].get("anzeige_nur", []))
@@ -83,6 +85,17 @@ def config_for(cfg, p, pool):
     for mode in (c.get("modi") or {}).values():
         mode["platz"] = dict(c["platz"])
     return c
+
+
+def minima_je_platz(cfg, places):
+    """{icao: Orange-Basis, Platzrundenhoehe und Quelle} fuer die Anzeige der Karte (VFR)."""
+    out = {}
+    for p in places:
+        c = config_for(cfg, p, [])
+        out[p["icao"]] = {"orange_ft": c["platzrunde"]["gelb"]["basis_agl_ft"],
+                          "platzrunde_ft": p.get("circuit_height_ft_agl") or cfg["platzrunde"]["platzrunde_standard_ft_agl"],
+                          "quelle": p.get("circuit_quelle") or "Standardannahme"}
+    return out
 
 
 def _jload(path, default):
@@ -196,7 +209,8 @@ def build_place(ctx_main, cfg_p, p, model, metars, om, ens, cal, omc):
     vis_d, vis_full = _vis(cfg_p, cal, omc)
     ctx = {"cfg": cfg_p, "now": ctx_main["now"], "obs": obs, "agg": ml.aggregate(obs, cfg_p),
            "model": model, "vis": vis_d, "vis_quelle": ctx_main["vis_quelle"], "om": om, "ens": ens, "taf": ctx_main["taf"],
-           "dwd": {}, "sat": None, "webcam": None, "feedback": [], "gelernt": None, "verlauf": ctx_main.get("verlauf"), "regeln": ctx_main.get("regeln"), "roh": ctx_main.get("roh"),
+           "om_stand": iso(ctx_main["now"]) if om else None,                       # Plaetze: Abruf in diesem Lauf
+           "dwd": {}, "sat": None, "webcam": None, "gelernt": None, "verlauf": ctx_main.get("verlauf"), "regeln": ctx_main.get("regeln"), "roh": ctx_main.get("roh"),
            "obs_umland": umgebung}
     return ctx, vis_full
 

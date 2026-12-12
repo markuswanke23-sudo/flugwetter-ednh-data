@@ -17,8 +17,8 @@ from datetime import datetime
 # EINZIGE Liste der Dateien, die der Bot committen darf (alles andere sind Code und gehoert in manuelle Commits).
 DATA_FILES = [
     "icond2.json", "forecast_log.json", "verification.json", "model_compare.json", "calibration.json",
-    "learn_log.json", "satellite_log.json", "feedback.json", "webcam_features.json", "webcam_landmarks.json",
-    "ceiling_compare.json", "trend_log.json",
+    "learn_log.json", "satellite_log.json", "webcam_features.json", "webcam_landmarks.json",
+    "ceiling_compare.json", "trend_log.json", "niederschlag_beob.json",
 ]
 MAIN = "icond2.json"
 

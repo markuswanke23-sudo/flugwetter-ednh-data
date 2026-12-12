@@ -27,9 +27,13 @@ def test_konfiguration_und_code_aendern_die_kennung(tmp_path):
     nur_hinweis["platzrunde"]["_hinweis"] = "neuer Text"
     nur_hinweis["anzeige"]["tendenz_schwelle_pp"] = 15                  # reine Anzeige
     assert regelversion.version(nur_hinweis) == v
-    for name in regelversion.DATEIEN:
+    for name in (*regelversion.DATEIEN, "plaetze.json"):
         shutil.copy(PIPE / name, tmp_path / name)
     assert regelversion.version(cfg, str(tmp_path)) == v
+    orte = (tmp_path / "plaetze.json").read_text(encoding="utf-8")
+    (tmp_path / "plaetze.json").write_text(orte.replace('"circuit_height_ft_agl": 960', '"circuit_height_ft_agl": 1060'), encoding="utf-8")
+    assert regelversion.version(cfg, str(tmp_path)) != v                # Platzrunde eines Platzes aendert die Orange-Grenze
+    (tmp_path / "plaetze.json").write_text(orte, encoding="utf-8")
     with open(tmp_path / "rating.py", "a", encoding="utf-8") as f:
         f.write("\nNEU = 1\n")
     assert regelversion.version(cfg, str(tmp_path)) != v

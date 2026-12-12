@@ -139,7 +139,7 @@ def test_ensemble_40_prozent_rot_senkt_nur_die_chance():
     assert r["level"] == 0 and r["p_nicht_rot"] == pytest.approx(0.6) and r["chance_basis"] == 1.0
     assert (r["ens_p_gelb"], r["ens_p_rot"]) == (0.4, 0.4)
     assert not [g for g in r["grund"] if g["art"] == "ens"]                 # unter der Statusschwelle nur im Tooltip
-    assert r["ens_text"] == "40 % der ECMWF-Läufe über der Rotgrenze (Seitenwind/Böen)"
+    assert r["ens_text"] == "40 % der Ensemble-Mitglieder über der Rotgrenze (Seitenwind/Böen)"
 
 
 def test_ensemble_status_ab_der_haelfte():
@@ -149,15 +149,15 @@ def test_ensemble_status_ab_der_haelfte():
     assert w[2] == 1 and w[1] == 1.0
     rot = _stunde(rt.wind_probs(CFG, 10, 15, 263, _lauf(30)))
     assert rot["level"] == 2 and rot["p_nicht_rot"] == pytest.approx(0.4)
-    assert [g["text"] for g in rot["grund"]] == ["60 % der ECMWF-Läufe über der Rotgrenze (Seitenwind/Böen)"]
+    assert [g["text"] for g in rot["grund"]] == ["60 % der Ensemble-Mitglieder über der Rotgrenze (Seitenwind/Böen)"]
     gelb = _stunde(rt.wind_probs(CFG, 10, 15, 263, _lauf(30, 22)))         # nur ueber der Gut-Grenze
-    assert [g["text"] for g in gelb["grund"]] == ["60 % der ECMWF-Läufe über der Gelbgrenze (Seitenwind/Böen)"]
+    assert [g["text"] for g in gelb["grund"]] == ["60 % der Ensemble-Mitglieder über der Gelbgrenze (Seitenwind/Böen)"]
 
 
 def test_ensemble_unter_dem_hinweisanteil_wird_nicht_erwaehnt():
     r = _stunde(rt.wind_probs(CFG, 10, 15, 263, _lauf(9)))                  # 18 %
     assert not r["grund"] and "ens_text" not in r
-    assert _stunde(rt.wind_probs(CFG, 10, 15, 263, _lauf(10)))["ens_text"] == "20 % der ECMWF-Läufe über der Rotgrenze (Seitenwind/Böen)"
+    assert _stunde(rt.wind_probs(CFG, 10, 15, 263, _lauf(10)))["ens_text"] == "20 % der Ensemble-Mitglieder über der Rotgrenze (Seitenwind/Böen)"
 
 
 def test_ensemble_seitenwind_je_lauf_aus_richtung_und_boeen():
@@ -176,7 +176,7 @@ def test_boeenspanne_zaehlt_im_ensemble_nicht():
 def test_heute_aendert_das_ensemble_nichts():
     ohne = rt.wind_probs(CFG, 10, 15, 263, ens_zaehlt=False)
     mit = rt.wind_probs(CFG, 10, 15, 263, _lauf(50), ens_zaehlt=False)
-    assert mit[:5] == ohne[:5] and mit[5]["text"] == "100 % der ECMWF-Läufe über der Rotgrenze (Seitenwind/Böen)"
+    assert mit[:5] == ohne[:5] and mit[5]["text"] == "100 % der Ensemble-Mitglieder über der Rotgrenze (Seitenwind/Böen)"
     r = _stunde(mit)
     assert r["level"] == 0 and r["p_nicht_rot"] == 1.0 and r["sicherheit"] == _stunde(ohne)["sicherheit"]
     assert not r["grund"] and r["ens_text"]                                 # nur Hinweis fuer Tooltip/Info
@@ -190,7 +190,7 @@ def test_fehlendes_ensemble_wird_ignoriert():
 
 
 def test_modell_oder_beobachtung_ueber_der_grenze():
-    assert rt.wind_probs(CFG, 10, 19, 263)[2] == 1 and rt.wind_probs(CFG, 15, 27, 263)[2] == 2
+    assert rt.wind_probs(CFG, 9, 20, 263)[2] == 1 and rt.wind_probs(CFG, 15, 27, 263)[2] == 2
     ruhig = {"ic": "EDJA", "wspd": 8, "wgst": None, "wdir": 270}
     boeig = {"ic": "ETHA", "wspd": 14, "wgst": 21, "wdir": 270}
     assert rt.wind_probs(CFG, 10, 15, 263, obs=[boeig, ruhig, ruhig])[2] == 0           # nur ein Platz von drei
@@ -204,7 +204,7 @@ def test_modell_oder_beobachtung_ueber_der_grenze():
 @pytest.mark.parametrize("w,g,richtung,stufe", [
     (10, 10, 173, 0), (11, 11, 173, 1), (15, 15, 173, 1), (16, 16, 173, 2),       # Seitenwind (quer zur Bahn 08)
     (14, 20, 263, 0), (15, 21, 263, 1), (17, 25, 263, 1), (18, 26, 263, 2),       # Boeen gesamt
-    (6, 14, 263, 0), (6, 15, 263, 1), (6, 18, 263, 1), (6, 19, 263, 2),           # Boeenspanne
+    (6, 16, 263, 0), (6, 17, 263, 1), (6, 18, 263, 1), (6, 19, 263, 2),           # Boeenspanne
 ])
 def test_windgrenzen_tabelle(w, g, richtung, stufe):
     assert rt.wind_probs(CFG, w, g, richtung)[2] == stufe
@@ -236,12 +236,36 @@ def _nds(**werte):
                               "nds": werte, "konflikt": [], "blocker": [], "belegt_ok": False})
 
 
-@pytest.mark.parametrize("pp, level", [(0, 0), (20, 0), (21, 1), (30, 1), (60, 1), (61, 2), (90, 2)])
+@pytest.mark.parametrize("pp, level", [(0, 0), (20, 0), (21, 1), (30, 1), (60, 1), (61, 1), (90, 1)])
 def test_niederschlagswahrscheinlichkeit_in_drei_stufen(pp, level):
     r = _nds(pp=pp, mm=0.0, wc=3, cape=0)
     assert r["level"] == level
     if level:
         assert r["grund"][0]["art"] == "regen" and r["grund"][0]["text"] == f"Niederschlag {pp} %"
+
+
+@pytest.mark.parametrize("werte", [dict(pp=61, mm=0.3, wc=61), dict(pp=90, mm=0.6, wc=80), dict(pp=61, mm=0.0, wc=71, art="Schneefall"),
+                                   dict(pp=10, mm=0.6, wc=71, art="Schneefall"), dict(pp=10, mm=0.1, wc=66, art="gefrierender Regen"),
+                                   dict(pp=10, mm=1.0, wc=61), dict(pp=10, mm=0.0, wc=95)])
+def test_harte_rotregeln_sind_rot_und_deckeln_die_chance(werte):
+    r = _nds(cape=0, **werte)
+    assert r["level"] == 2 and r["max_nr"] == 0.35 and r["p_nicht_rot"] <= 0.35
+
+
+@pytest.mark.parametrize("basis_ft, sicht_km", [(1400, 9.5), (5000, 4.0)])
+def test_hohe_wahrscheinlichkeit_ist_rot_wenn_basis_oder_sicht_schon_eingeschraenkt_sind(basis_ft, sicht_km):
+    def stunde(pp):
+        return rt.rate_hour(CFG, {"t": NOW, "lead": 6, "base": rt.Dist.point(basis_ft, CFG["klassen"]["basis_ft"]),
+                                  "vis": rt.Dist.point(sicht_km, CFG["klassen"]["sicht_km"]), "wind": rt.wind_probs(CFG, 5, 8, 263), "night": "tag",
+                                  "nds": dict(pp=pp, mm=0.0, wc=3, cape=0), "konflikt": [], "blocker": [], "belegt_ok": False})
+    assert stunde(0)["level"] == 1 and stunde(60)["level"] == 1
+    assert stunde(61)["level"] == 2 and stunde(61)["p_nicht_rot"] <= 0.35
+
+
+def test_grenzwerte_innerhalb_einer_klasse_behalten_den_abschlag():
+    d = rt.Dist([1, 2, 5, 8, 9.95], [0, 0, 1, 0, 0, 0])                       # ganze Masse zwischen 2 und 5 km
+    assert rt.p_ueber(d, 3.0, 0.1) == pytest.approx((2 / 3) * 0.9)
+    assert rt.p_ueber(d, 2, 0.1) == pytest.approx(0.9) and rt.p_ueber(d, 5, 0.1) == 0.0
 
 
 def test_schauertag_30_prozent_ist_eingeschraenkt_und_nennt_den_niederschlag():
@@ -421,3 +445,37 @@ def test_zeitversatz_und_niederschlag_zaehlen_dieselbe_front_nur_einmal():
     assert p([std(8, 0, 0.88, 0.88), std(9, 2, 0.1)]) == 0.65             # andere Ursache: beide Abzuege
     # kleiner Zeitversatz: der Niederschlagsabzug allein ist schon groesser
     assert p([std(8, 0, 0.88, 0.88), std(9, 1, 0.9, 0.76)]) == 0.88
+
+
+def test_kriterien_haengen_zusammen():
+    k = CFG["stufen"]["korrelation_rho"] * CFG["stufen"]["korrelation_anteil"]
+    assert 0 < k < 0.3
+    assert rt.gemeinsam(CFG, 0.9, 0.8, None) == pytest.approx(0.72 + k * (0.8 - 0.72))
+    assert rt.gemeinsam(CFG, 1.0, 0.6) == pytest.approx(0.6) and rt.gemeinsam(CFG, 0.0, 0.9) == 0.0 and rt.gemeinsam(CFG, None) == 1.0
+    ohne = {**CFG, "stufen": {**CFG["stufen"], "korrelation_anteil": 0.0}}
+    assert rt.gemeinsam(ohne, 0.9, 0.8) == pytest.approx(0.72)
+
+
+def test_ohne_wind_oder_niederschlag_nie_besser_und_rot_bleibt():
+    from datetime import datetime, timezone
+    t = datetime(2026, 12, 12, 10, 0, tzinfo=timezone.utc)
+    gut = {"t": t, "lead": 2, "base": rt.Dist.point(6000, CFG["klassen"]["basis_ft"]), "vis": rt.Dist.point(10, CFG["klassen"]["sicht_km"]),
+           "wind_in": None, "nds": {}, "night": "tag", "konflikt": [], "blocker": []}
+    ohne = rt.rate_hour(CFG, {**gut, "daten_fehlen": True})
+    assert ohne["level"] == 4 and ohne["level_name"] == "unbekannt" and ohne["p_gruen"] is None and ohne["p_nicht_rot"] is None
+    assert ohne["e"]["x"] and any(g["art"] == "daten" for g in ohne["grund"])
+    vorher = rt.rate_hour(CFG, {**gut, "daten_fehlen": True, "rot_vorher": True})
+    assert vorher["level"] == 2 and vorher["p_nicht_rot"] <= CFG["anzeige"]["chance_deckel_rot"] / 100
+    tief = {**gut, "base": rt.Dist.point(200, CFG["klassen"]["basis_ft"])}
+    assert rt.rate_hour(CFG, {**tief, "daten_fehlen": True})["level"] == 2                  # rot aus Basis bleibt rot
+    nacht = rt.rate_hour(CFG, {**gut, "night": "dunkel", "daten_fehlen": True})
+    assert nacht["level"] == 3
+
+
+def test_tagesstufe_mit_unbekannten_stunden():
+    block = {"stunden": 3}
+    w = lambda **k: {"gruen": None, "gelb_oder_besser": None, **k}
+    assert rt.day_level(w(gruen=block, gelb_oder_besser=block)) == 0
+    assert rt.day_level(w(gruen=block, gelb_oder_besser=block, n_unbekannt=1)) == 1           # hoechstens eingeschraenkt
+    assert rt.day_level(w(n_unbekannt=4, offen=True)) == 4                                    # nichts Belegtes: unbekannt
+    assert rt.day_level(w(n_unbekannt=1, offen=False)) == 2                                   # Rot verschwindet nicht

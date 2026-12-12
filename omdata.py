@@ -3,7 +3,7 @@ import json
 import os
 from datetime import datetime, timedelta, timezone
 
-from fwutil import iso, parse_iso
+from fwutil import BERLIN, iso, parse_iso
 from net import get_json, log
 
 CACHE_OM = "om_cache.json"                     # letzter erfolgreicher Abruf am Platz (Actions-Cache, nicht im Repo)
@@ -36,7 +36,7 @@ def fetch_hourly(cfg, model=None, days=5):
 
 def fetch_hourly_gesichert(cfg, out_dir, now):
     """-> (stunden, stand). Scheitert der Abruf, gilt der letzte erfolgreiche (hoechstens betrieb.max_alter_om_h alt), stand = dessen
-    Zeit. Ohne Winddaten waere die Bewertung sonst blind: lieber ein paar Stunden alt als 'Wind unbekannt'."""
+    Zeit. Fuer heute (Ortszeit) gilt er nur bis max_alter_om_heute_h; danach fehlen die heutigen Stunden und werden grau bewertet."""
     pfad, icao = os.path.join(out_dir, CACHE_OM), cfg["platz"]["icao"]
     try:
         with open(pfad, encoding="utf-8") as f:
@@ -50,7 +50,12 @@ def fetch_hourly_gesichert(cfg, out_dir, now):
         log("Open-Meteo fehlgeschlagen:", e)
         if alter is not None and alter <= timedelta(hours=cfg["betrieb"].get("max_alter_om_h", 6)):
             log("Open-Meteo: nehme den Abruf von", alt["at"])
-            return alt["data"], alt["at"]
+            data = alt["data"]
+            if alter > timedelta(hours=cfg["betrieb"].get("max_alter_om_heute_h", 3)):
+                heute = now.astimezone(BERLIN).date()
+                data = {k: v for k, v in data.items() if parse_iso(k).astimezone(BERLIN).date() != heute}
+                log("Open-Meteo: Abruf zu alt fuer heute, nur Folgetage")
+            return data, alt["at"]
         return {}, None
     if om and (alter is None or alter >= timedelta(hours=1)):        # hoechstens stuendlich neu: schont den Actions-Cache
         with open(pfad, "w", encoding="utf-8") as f:

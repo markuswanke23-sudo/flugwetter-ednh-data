@@ -60,7 +60,7 @@ def stunde(r, i, rwy):
     nds = {}
     if r.random() < 0.8:
         nds["pp"] = r.choice([0, 10, 20, 20.5, 21, 30, 55, 60, 61, 90])
-        nds["mm"] = r.choice([0, 0, 0.05, 0.4, 0.95, 1.0, 2.45])
+        nds["mm"] = r.choice([0, 0, 0.05, 0.29, 0.3, 0.4, 0.95, 1.0, 2.45])
         nds["wc"] = r.choice([0, 3, 45, 48, 61, 80, 95, 96])
         nds["cape"] = r.choice([0, 100, 499.5, 500, 1200])
     if r.random() < 0.03:
@@ -70,7 +70,8 @@ def stunde(r, i, rwy):
     return {"t": START + timedelta(hours=i), "lead": lead, "base": dist(r, CFG["klassen"]["basis_ft"], 7000), "vis": dist(r, CFG["klassen"]["sicht_km"], 14),
             "wind_in": wind, "nds": nds, "night": r.choice(["tag"] * 10 + ["teil", "dunkel"]),
             "konflikt": ["Quellen uneinig"] if r.random() < 0.05 else [], "blocker": ["TAF sagt Nebel"] if r.random() < 0.05 else [],
-            "belegt_ok": r.random() < 0.5, "os": r.choice([None, 0, 1, 2]), "og": r.random() < 0.3, "kr": r.random() < 0.2}
+            "belegt_ok": r.random() < 0.5, "os": r.choice([None, 0, 1, 2]), "og": r.random() < 0.3, "kr": r.random() < 0.2,
+            "daten_fehlen": r.random() < 0.08, "rot_vorher": r.random() < 0.3}
 
 
 def fenster(cfg, stunden, jetzt):

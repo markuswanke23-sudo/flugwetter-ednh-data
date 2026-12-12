@@ -50,10 +50,10 @@ def make_ctx(now=NOW, metars=FOG_DAY, base_ft=9999, vis_p=(0, 0, 0, 0, 0, 1.0), 
     keys = hour_keys(now, n)
     bases = {k: ([base_ft] * 9 if not callable(base_ft) else base_ft(i)) for i, k in enumerate(keys)}
     vis = {k: vis_dist(vis_p if not callable(vis_p) else vis_p(i)) for i, k in enumerate(keys)}
-    omd = om or {k: {"wind_speed_10m": 4, "wind_gusts_10m": 8, "wind_direction_10m": 260, "precipitation_probability": 0,
+    omd = om or {k: {"wind_speed_10m": 4, "wind_gusts_10m": 8, "wind_direction_10m": 260, "precipitation_probability": 0, "precipitation": 0,
                      "temperature_2m": -3, "dew_point_2m": -4, "shortwave_radiation": 0} for k in keys}
     ctx = {"cfg": CFG, "now": now, "obs": obs, "agg": agg, "model": {"base": bases, "alter_h": age_model_h, "incomplete": False},
-           "vis": vis, "om": omd, "ens": {}, "taf": taf or {}, "dwd": {}, "sat": None, "webcam": None, "feedback": [], "gelernt": None}
+           "vis": vis, "om": omd, "ens": {}, "taf": taf or {}, "dwd": {}, "sat": None, "webcam": None, "gelernt": None}
     if extra:
         ctx.update(extra)
     return ctx

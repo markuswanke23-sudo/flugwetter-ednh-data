@@ -135,3 +135,12 @@ def test_hinweis_wenn_eine_nebenquelle_fehlt(pkg):
     assert a["repeat"] == 1440 and a["notifiers"]
     hb = [s for r in pkg["rest"] for s in r["sensor"] if s["name"] == "Flugwetter Quellenstatus"][0]
     assert "fehlend" in hb["json_attributes"]
+
+
+def test_stand_ist_der_aelteste_eingang(pkg):
+    sensor = next(s for r in pkg["rest"] for s in r["sensor"] if s["name"] == "Flugwetter ICON-D2 Stand")
+    stand = lambda daten: jinja2.Environment().from_string(sensor["value_template"]).render(value_json=daten).strip()
+    g = "2026-12-12T12:00:00Z"
+    assert stand({"generated_at": g, "bewertung": {"om_stand": "2026-12-12T09:00Z"}}) == "2026-12-12T09:00Z"
+    assert stand({"generated_at": g, "bewertung": {"om_stand": None}}) == g
+    assert stand({}) == "unknown"

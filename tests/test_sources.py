@@ -131,14 +131,6 @@ def test_dwd_extra_vis_filter():
     assert dwdobs.extra_vis(CFG, d) == []
 
 
-def test_feedback_titel():
-    import feedback
-    assert feedback.parse_title("FB platzrunde=moeglich sicht=>8 basis=>3000") == {"platzrunde": "moeglich", "sicht": ">8", "basis": ">3000"}
-    assert feedback.parse_title("FB platzrunde=kaputt") is None
-    assert feedback.parse_title("Irgendwas anderes") is None
-    assert feedback.parse_title("FB platzrunde=nicht_moeglich sicht=unsinn") == {"platzrunde": "nicht_moeglich"}
-
-
 # ------------------------------------------------------------------ Lernen
 def _agg(n_rot=1, n_gelb=0, vis_cap=0.8, fog=("EDJA",)):
     return {"n": 4, "n_rot": n_rot, "n_gelb": n_gelb, "vis_cap": vis_cap, "fog": list(fog)}
@@ -147,45 +139,42 @@ def _agg(n_rot=1, n_gelb=0, vis_cap=0.8, fog=("EDJA",)):
 def test_lernen_ohne_wahrheit_bleibt_leer(tmp_path):
     import learn
     now = datetime(2026, 12, 8, 9, 0, tzinfo=timezone.utc)
-    g, st = learn.update(CFG, str(tmp_path), now, _agg(), [], True)
+    g, st = learn.update(CFG, str(tmp_path), now, _agg(), True)
     assert g is None and st["mit_wahrheit"] == 0 and st["schnappschuesse"] == 1
 
 
-def test_lernen_belastbar_erst_ab_min_n_und_anteil(tmp_path):
+def _lernen(tmp_path, offen):
+    """offen = je Tag True/False: was die Webcam zu dieser Stunde am Platz sah."""
+    import json
     import learn
-    from datetime import timedelta
     base = datetime(2026, 12, 1, 9, 0, tzinfo=timezone.utc)
-    fb = []
-    g = None
-    for i in range(6):                                       # 6 Tage, Umgebung Nebel; EDNH laut Pilot in 5 von 6 offen
+    reihe, ergebnisse = [], []
+    for i, o in enumerate(offen):
         t = base + timedelta(days=i)
-        fb.append({"t": webcam.iso(t), "platzrunde": "moeglich" if i != 3 else "nicht_moeglich"})
-        g, st = learn.update(CFG, str(tmp_path), t, _agg(), fb, True)
-        if i < 4:
-            assert g is None                                  # noch n < 5
+        reihe.append({"t": webcam.iso(t), "sicht_klasse": ">8" if o else "<1"})
+        (tmp_path / "webcam_features.json").write_text(json.dumps(reihe), encoding="utf-8")
+        ergebnisse.append(learn.update(CFG, str(tmp_path), t, _agg(), True))
+    return ergebnisse
+
+
+def test_lernen_belastbar_erst_ab_min_n_und_anteil(tmp_path):
+    e = _lernen(tmp_path, [i != 3 for i in range(6)])         # 6 Tage, Umgebung Nebel; EDNH laut Webcam an 5 von 6 offen
+    assert all(g is None for g, _ in e[:4])                   # noch n < 5
+    g = e[-1][0]
     assert g and g["ok"] and (g["k"], g["n"]) == (5, 6) and "5 von 6" in g["text"]
 
 
 def test_lernen_schwacher_anteil_gibt_nichts(tmp_path):
-    import learn
-    from datetime import timedelta
-    base = datetime(2026, 12, 1, 9, 0, tzinfo=timezone.utc)
-    fb = []
-    for i in range(8):
-        t = base + timedelta(days=i)
-        fb.append({"t": webcam.iso(t), "platzrunde": "moeglich" if i % 2 else "nicht_moeglich"})
-        g, st = learn.update(CFG, str(tmp_path), t, _agg(), fb, True)
+    g, st = _lernen(tmp_path, [i % 2 == 1 for i in range(8)])[-1]
     assert g is None and st["lagen"]
 
 
-def test_wahrheit_prioritaet_und_fenster():
+def test_wahrheit_aus_der_webcam_und_fenster():
     import learn
     t = datetime(2026, 12, 8, 9, 0, tzinfo=timezone.utc)
-    fb = [{"t": "2026-12-08T09:30Z", "platzrunde": "nicht_moeglich"}]
-    wh = [{"t": "2026-12-08T09:05Z", "sicht_klasse": ">8"}]
-    assert learn.truth_at(t, fb, wh, CFG) == "zu"            # Rueckmeldung vor Webcam
-    assert learn.truth_at(t, [], wh, CFG) == "offen"
-    assert learn.truth_at(t, [{"t": "2026-12-08T11:00Z", "platzrunde": "moeglich"}], [], CFG) is None   # zu weit weg
+    assert learn.truth_at(t, [{"t": "2026-12-08T09:05Z", "sicht_klasse": ">8"}]) == "offen"
+    assert learn.truth_at(t, [{"t": "2026-12-08T09:05Z", "sicht_klasse": "<1"}]) == "zu"
+    assert learn.truth_at(t, [{"t": "2026-12-08T11:00Z", "sicht_klasse": ">8"}]) is None        # zu weit weg
 
 
 # ------------------------------------------------------------------ nahes Ziel (Waldrand 635 m)

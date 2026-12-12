@@ -18,11 +18,12 @@ from zoneinfo import ZoneInfo
 
 import assess
 import dwdobs
-import feedback
 import fwconfig
 import iconmodel as im
 import learn
 import metarlib as ml
+import mosmix
+import niederschlag_wahr
 import net
 import notam
 import omdata
@@ -182,7 +183,7 @@ def main():
     except Exception as e:  # noqa: BLE001
         log("TAF-Abruf fehlgeschlagen:", e)
     obs = ml.latest_per_station(metars, CFG, now.timestamp())
-    # ---- weitere Messpunkte: DWD-SYNOP (Brightsky), Satellit, Webcam, Pilot-Rueckmeldungen (alles optional: Ausfall -> Hinweis, kein Abbruch)
+    # ---- weitere Messpunkte: DWD-SYNOP (Brightsky), Satellit, Webcam (alles optional: Ausfall -> Hinweis, kein Abbruch)
     dwd = {}
     try:
         dwd = dwdobs.fetch(CFG, now)
@@ -203,11 +204,6 @@ def main():
     except Exception as e:  # noqa: BLE001
         log("Webcam fehlgeschlagen:", e)
         net.FAILS["webcam"] = repr(e)
-    fb = []
-    try:
-        fb = feedback.fetch(CFG, OUT, now)
-    except Exception as e:  # noqa: BLE001
-        log("Feedback fehlgeschlagen:", e)
 
     # ---- Open-Meteo: Wind, Ensemble, Sichtkalibrierung
     om, om_stand = omdata.fetch_hourly_gesichert(CFG, OUT, now)
@@ -231,11 +227,14 @@ def main():
     gelernt, lernstand = None, {}
     try:
         tag = sun_elevation(now, CFG["platz"]["lat"], CFG["platz"]["lon"]) > CFG["tag"]["sonnenhoehe_grad"]
-        gelernt, lernstand = learn.update(CFG, OUT, now, agg, fb, tag)
+        gelernt, lernstand = learn.update(CFG, OUT, now, agg, tag)
     except Exception as e:  # noqa: BLE001
         log("Lernen fehlgeschlagen:", e)
     ctx = {"cfg": CFG, "now": now, "obs": obs, "agg": agg, "model": model, "vis": {k: v[0] for k, v in vis_d.items()},
-           "vis_quelle": vis_quelle, "om": om, "ens": ens, "taf": tafs, "dwd": dwd, "sat": sat, "webcam": wcam, "feedback": fb, "gelernt": gelernt,
+           "vis_quelle": vis_quelle, "om": om, "om_stand": om_stand or (iso(now) if om else None),
+           "rot_vorher": rote_stunden((prev.get("bewertung") or {}).get("stunden")),
+           "rot_vorher_nvfr": rote_stunden((((prev.get("bewertung") or {}).get("modi") or {}).get("nvfr") or {}).get("stunden")),
+           "ens": ens, "taf": tafs, "dwd": dwd, "sat": sat, "webcam": wcam, "gelernt": gelernt,
            "regeln": regelversion.version(CFG)}
     ctx["obs_umland"] = obs
     bew = assess.build(ctx)
@@ -269,7 +268,7 @@ def main():
     flog = jload("forecast_log.json", [])
     try:
         import verify
-        verif = verify.run(OUT, CFG, obs, flog, now, bew, agg=agg, feedback=fb, cmp_now=omdata.fetch_models_compare(CFG))
+        verif = verify.run(OUT, CFG, obs, flog, now, bew, agg=agg, cmp_now=omdata.fetch_models_compare(CFG))
     except Exception as e:  # noqa: BLE001
         log("Verifikation fehlgeschlagen:", e)
         verif = jload("verification.json", {})
@@ -287,11 +286,18 @@ def main():
             b_ft = (lg.get(h["t"]) or {}).get("basis_ft")
             entry["hours"].append({"t": h["t"], "basis_ft": None if b_ft is None else min(int(b_ft), 9999), "vis_km": (sl.get(h["t"]) or {}).get("vis_km"),
                                    "level": h["level"], "p_gruen": h.get("p_gruen"), "p_nicht_rot": h.get("p_nicht_rot"),
-                                   **{k: h[k] for k in ("ens_p_gelb", "ens_p_rot", "chance_basis", "niederschlag_pct") if k in h}})
+                                   **{k: h[k] for k in ("ens_p_gelb", "ens_p_rot", "chance_basis") if k in h}, **log_felder(h)})
         schon = {h["t"] for h in entry["hours"]}
-        entry["hours"] += [{"t": h["t"], "level": h["level"], **{k: h[k] for k in ("p_gruen", "p_nicht_rot", "ens_p_rot", "chance_basis", "niederschlag_pct") if k in h}}
+        entry["hours"] += [{"t": h["t"], "level": h["level"], **{k: h[k] for k in ("p_gruen", "p_nicht_rot", "ens_p_rot", "chance_basis") if k in h}, **log_felder(h)}
                            for h in folge if h["t"] not in schon]
         if not any(e["issued"][:13] == entry["issued"][:13] for e in flog):          # eine Ausgabe je Stunde (Log bleibt klein)
+            try:                                 # DWD MOSMIX mitschreiben (nur Log), nur bei neuer Ausgabe
+                vorher = next((e["mosmix"]["stand"] for e in reversed(flog) if e.get("mosmix")), None)
+                mos = mosmix.fuers_log(CFG, now, vorher)
+                if mos:
+                    entry["mosmix"] = mos
+            except Exception as e:  # noqa: BLE001
+                log("MOSMIX fehlgeschlagen:", e)
             flog.append(entry)
         cut = iso(now - timedelta(days=CFG["verifikation"]["log_tage"]))
         flog = [e for e in flog if e["issued"] >= cut]
@@ -301,6 +307,7 @@ def main():
     try:                                             # woechentlicher Bericht zur Trefferquote (kalibrierung/)
         import kalibrierbericht
         if kalibrierbericht.faellig(OUT, now.date()):
+            niederschlag_wahr.aktualisieren(OUT, CFG, jload("forecast_log.json", []), now.date())
             kalibrierbericht.schreiben(OUT, CFG, now.date())
     except Exception as e:  # noqa: BLE001
         log("Kalibrierungsbericht fehlgeschlagen:", e)
@@ -334,9 +341,9 @@ def main():
         "modellfehler_24h": (verif or {}).get("24h"), "sicht_stunden": sicht_legacy, "sicht_info": {**vis_info, "obs_vis_km": bew["deckel"]["sicht_km"], "guard_aktiv": bool(bew["deckel"]["sicht_km"] is not None and bew["deckel"]["sicht_km"] < 5.0)},
         "stunden": hours_legacy,
         "bewertung": {"version": 2, "regel_version": ctx["regeln"], "erzeugt": iso(now),
-                      "schwellen": {"platzrunde": CFG["platzrunde"], "stufen": CFG["stufen"], "platz": CFG["platz"], "klassen": CFG["klassen"], "fenster": CFG["fenster"], "dichtehoehe": CFG["dichtehoehe"],
+                      "schwellen": {"platzrunde": CFG["platzrunde"], "plaetze_minima": plaetze.minima_je_platz(CFG, PLAETZE), "stufen": CFG["stufen"], "platz": CFG["platz"], "klassen": CFG["klassen"], "fenster": CFG["fenster"], "dichtehoehe": CFG["dichtehoehe"],
                                     "modi": CFG.get("modi"), "anzeige": CFG.get("anzeige"), "umkreis": CFG.get("umkreis"), "notam": CFG.get("notam"), "vorschau": CFG.get("vorschau"),
-                                    "betrieb": {k: CFG["betrieb"][k] for k in ("alter_hinweis_min", "alter_warn_min", "alter_veraltet_min", "ha_info_min")}},
+                                    "betrieb": {k: CFG["betrieb"][k] for k in ("alter_hinweis_min", "alter_warn_min", "alter_veraltet_min", "ha_info_min", "max_alter_om_heute_h")}},
                       "verifikation": {k: (verif or {}).get(k) for k in ("kennzahlen", "modellvergleich")}, "heartbeat": hb, **bew},
     }
     jsave("icond2.json", doc)
@@ -359,13 +366,27 @@ def main():
     return exit_code(hb)
 
 
+def log_felder(h):
+    """Werte einer Stunde fuer das Prognose-Log (Wochenauswertung): Vorlauf, Boeen, Spanne, Niederschlag, Klassen."""
+    w = ((h.get("e") or {}).get("w") or {}).get("m") or [None, None]
+    spanne = None if w[0] is None or w[1] is None else round(w[1] - w[0], 1)
+    out = {"lead_h": h.get("lead_h"), "boeen_kt": h.get("boeen_kt"), "spanne_kt": spanne, "basis_klasse": h.get("basis_klasse"),
+           "sicht_klasse": h.get("sicht_klasse"), "niederschlag_pct": h.get("niederschlag_pct"), "niederschlag_mm": h.get("niederschlag_mm")}
+    return {k: v for k, v in out.items() if v is not None}
+
+
+def rote_stunden(stunden):
+    """Zeiten der zuletzt rot bewerteten Stunden: ohne Wind/Niederschlag bleiben sie rot."""
+    return {h["t"] for h in stunden or [] if h.get("level") == 2}
+
+
 def compact_hours(hours):
     """Ausgabe verkleinern: Begruendungen als Texte, ab +24 h hoechstens 2, keine Quellenfelder je Stunde."""
     out = []
     for h in hours:
         c = {k: v for k, v in h.items() if k not in ("grund", "quelle_basis", "quelle_sicht")}
         g = [x["text"] for x in h.get("grund", [])]
-        c["grund"] = g if h["lead_h"] <= 24 else g[:2] + [t for t in g[2:] if "ECMWF" in t]
+        c["grund"] = g if h["lead_h"] <= 24 else g[:2] + [t for t in g[2:] if "Ensemble-Mitglieder" in t]
         out.append(c)
     return out
 

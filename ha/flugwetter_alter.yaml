@@ -18,7 +18,9 @@ rest:
     sensor:
       - name: Flugwetter ICON-D2 Stand
         unique_id: flugwetter_icond2_stand
-        value_template: "{{ value_json.get('generated_at', 'unknown') }}"
+        # aeltester Eingang: Open-Meteo-Abruf, wenn er aelter ist als die Datei
+        value_template: >-
+          {% set g = value_json.get('generated_at') %}{% set om = value_json.get('bewertung', {}).get('om_stand') %}{{ om if om and g and om < g[:16] else (g or 'unknown') }}
       - name: Flugwetter Quellenstatus
         unique_id: flugwetter_quellenstatus
         value_template: "{{ value_json.get('bewertung', {}).get('heartbeat', {}).get('status', 'unknown') }}"
