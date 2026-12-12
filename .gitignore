@@ -10,3 +10,5 @@ model_partial.json
 .stage_list
 plaetze_cache.json
 plaetze/
+roh_laeufe.json.gz
+om_cache.json

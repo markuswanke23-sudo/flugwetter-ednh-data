@@ -1,11 +1,16 @@
 """Open-Meteo: Stundenwerte am Platz (ICON, auf Platzhoehe) und ECMWF-Ensemble fuer Wind."""
-from datetime import datetime, timezone
+import json
+import os
+from datetime import datetime, timedelta, timezone
 
+from fwutil import iso, parse_iso
 from net import get_json, log
+
+CACHE_OM = "om_cache.json"                     # letzter erfolgreicher Abruf am Platz (Actions-Cache, nicht im Repo)
 
 HOEHENWIND_HPA = (925, 900, 850, 800)          # Druckniveaus fuer den Scherungs-Hinweis
 OM_VARS = ("temperature_2m,dew_point_2m,relative_humidity_2m,wind_speed_10m,wind_gusts_10m,wind_direction_10m,cloud_cover_low,cloud_cover,"
-           "shortwave_radiation,precipitation_probability,precipitation,weather_code,cape,pressure_msl,freezing_level_height,temperature_850hPa,"
+           "shortwave_radiation,precipitation_probability,precipitation,snowfall,weather_code,cape,pressure_msl,freezing_level_height,temperature_850hPa,"
            + ",".join(f"wind_speed_{p}hPa,wind_direction_{p}hPa" for p in HOEHENWIND_HPA))
 CAL_VARS = "temperature_2m,dew_point_2m,relative_humidity_2m,wind_speed_10m,cloud_cover_low,shortwave_radiation,visibility"
 
@@ -27,6 +32,30 @@ def fetch_hourly(cfg, model=None, days=5):
     u = (f"https://api.open-meteo.com/v1/forecast?latitude={p['lat']}&longitude={p['lon']}&elevation={p['elev_m']}&hourly={OM_VARS}"
          f"&wind_speed_unit=kn&forecast_days={days}&timezone=UTC" + (f"&models={model}" if model else ""))
     return _hours(get_json(u, 40, source="open-meteo" + (f"-{model}" if model else "")))
+
+
+def fetch_hourly_gesichert(cfg, out_dir, now):
+    """-> (stunden, stand). Scheitert der Abruf, gilt der letzte erfolgreiche (hoechstens betrieb.max_alter_om_h alt), stand = dessen
+    Zeit. Ohne Winddaten waere die Bewertung sonst blind: lieber ein paar Stunden alt als 'Wind unbekannt'."""
+    pfad, icao = os.path.join(out_dir, CACHE_OM), cfg["platz"]["icao"]
+    try:
+        with open(pfad, encoding="utf-8") as f:
+            alt = json.load(f)
+        alter = now - parse_iso(alt["at"]) if alt.get("icao") == icao else None
+    except Exception:  # noqa: BLE001
+        alt, alter = None, None
+    try:
+        om = fetch_hourly(cfg)
+    except Exception as e:  # noqa: BLE001
+        log("Open-Meteo fehlgeschlagen:", e)
+        if alter is not None and alter <= timedelta(hours=cfg["betrieb"].get("max_alter_om_h", 6)):
+            log("Open-Meteo: nehme den Abruf von", alt["at"])
+            return alt["data"], alt["at"]
+        return {}, None
+    if om and (alter is None or alter >= timedelta(hours=1)):        # hoechstens stuendlich neu: schont den Actions-Cache
+        with open(pfad, "w", encoding="utf-8") as f:
+            json.dump({"at": iso(now), "icao": icao, "data": om}, f, separators=(",", ":"))
+    return om, None
 
 
 def fetch_ensemble(cfg, days=5):

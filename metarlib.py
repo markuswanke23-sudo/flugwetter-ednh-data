@@ -212,25 +212,3 @@ def taf_state(taf, ts, pessimistic=True):
     if main is None:
         return None
     return _worse(main, over) if pessimistic else main
-
-
-def obs_trend(metars, cfg, now_ts):
-    """Beobachtungstrend: groesste Verbesserung der Stufe (0/1/2) eines Platzes gegenueber der Meldung vor ca. 2 h
-    (positiv = bessert sich). None, wenn keine Vergleichsmeldung vorliegt."""
-    per = {}
-    for m in metars or []:
-        o = normalize_metar(m, cfg, now_ts)
-        if o and o["in_filter"]:
-            per.setdefault(o["ic"], []).append(o)
-    gains = []
-    for lst in per.values():
-        lst.sort(key=lambda o: o["t"])
-        cur = lst[-1]
-        if cur["age"] > cfg["stationen"]["max_alter_min"]:
-            continue
-        past = [o for o in lst if 90 <= (cur["t"] - o["t"]).total_seconds() / 60 <= 210]
-        if past:
-            p = min(past, key=lambda o: abs((cur["t"] - o["t"]).total_seconds() / 60 - 120))
-            mit_wolken = p["base"] is not None and cur["base"] is not None     # sonst nur die Sicht vergleichen
-            gains.append(level_of(p["vis"], p["base"] if mit_wolken else None, cfg) - level_of(cur["vis"], cur["base"] if mit_wolken else None, cfg))
-    return max(gains) if gains else None

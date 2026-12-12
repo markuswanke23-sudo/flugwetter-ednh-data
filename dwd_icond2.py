@@ -31,6 +31,7 @@ import rating as rt
 import regelversion
 import satellite
 import trend as trend_log
+import rohlauf
 import visibility as vis
 import webcam
 from fwutil import floor_hour, iso, parse_iso, sun_elevation
@@ -207,14 +208,9 @@ def main():
         fb = feedback.fetch(CFG, OUT, now)
     except Exception as e:  # noqa: BLE001
         log("Feedback fehlgeschlagen:", e)
-    trend = ml.obs_trend(metars, CFG, now.timestamp())
 
     # ---- Open-Meteo: Wind, Ensemble, Sichtkalibrierung
-    om, ens = {}, {}
-    try:
-        om = omdata.fetch_hourly(CFG)
-    except Exception as e:  # noqa: BLE001
-        log("Open-Meteo fehlgeschlagen:", e)
+    om, om_stand = omdata.fetch_hourly_gesichert(CFG, OUT, now)
     ens = omdata.fetch_ensemble(CFG)
     vis_info, vis_d, vis_quelle, vis_cal = {}, {}, "keine", None
     try:
@@ -238,14 +234,10 @@ def main():
         gelernt, lernstand = learn.update(CFG, OUT, now, agg, fb, tag)
     except Exception as e:  # noqa: BLE001
         log("Lernen fehlgeschlagen:", e)
-    ctx = {"cfg": CFG, "now": now, "obs": obs, "agg": agg, "obs_trend": trend, "model": model, "vis": {k: v[0] for k, v in vis_d.items()},
+    ctx = {"cfg": CFG, "now": now, "obs": obs, "agg": agg, "model": model, "vis": {k: v[0] for k, v in vis_d.items()},
            "vis_quelle": vis_quelle, "om": om, "ens": ens, "taf": tafs, "dwd": dwd, "sat": sat, "webcam": wcam, "feedback": fb, "gelernt": gelernt,
            "regeln": regelversion.version(CFG)}
     ctx["obs_umland"] = obs
-    try:                                             # Modellwerte an den Referenzplaetzen (fuer die begrenzte Korrektur)
-        ctx["referenz_modell"] = plaetze.referenz_modell(CFG, PLAETZE, d2, t0, now, vis_cal)
-    except Exception as e:  # noqa: BLE001
-        log("Referenzplatz-Modellwerte fehlgeschlagen (keine Korrektur):", repr(e))
     bew = assess.build(ctx)
     bew_full_hours = bew["stunden"]
     modi_out = {}
@@ -265,8 +257,10 @@ def main():
         bew["modi"] = modi_out
     bew["lernstand"] = lernstand
     verlauf = trend_log.load(OUT)                  # Vorhersage von gestern: jede Stunde bekommt den Vergleichswert "vor"
+    ctx["roh"] = rohlauf.Speicher.laden(OUT)       # Rohwerte fruehrer Laeufe: Pfeile ueberstehen Regelaenderungen
     try:
-        bew["vor_stand"] = trend_log.anwenden(verlauf, f"{CFG['platz']['icao']}:vfr", bew["stunden"], now, ctx["regeln"])
+        key = f"{CFG['platz']['icao']}:vfr"
+        bew["vor_stand"] = trend_log.anwenden(verlauf, key, bew["stunden"], now, ctx["regeln"], ctx["roh"].zugriff(ctx, key, now))
         ctx["verlauf"] = verlauf
         trend_log.save(OUT, verlauf)
     except Exception as e:  # noqa: BLE001
@@ -293,9 +287,9 @@ def main():
             b_ft = (lg.get(h["t"]) or {}).get("basis_ft")
             entry["hours"].append({"t": h["t"], "basis_ft": None if b_ft is None else min(int(b_ft), 9999), "vis_km": (sl.get(h["t"]) or {}).get("vis_km"),
                                    "level": h["level"], "p_gruen": h.get("p_gruen"), "p_nicht_rot": h.get("p_nicht_rot"),
-                                   **{k: h[k] for k in ("ens_p_gelb", "ens_p_rot", "chance_basis") if k in h}})
+                                   **{k: h[k] for k in ("ens_p_gelb", "ens_p_rot", "chance_basis", "niederschlag_pct") if k in h}})
         schon = {h["t"] for h in entry["hours"]}
-        entry["hours"] += [{"t": h["t"], "level": h["level"], **{k: h[k] for k in ("p_gruen", "p_nicht_rot", "ens_p_rot", "chance_basis") if k in h}}
+        entry["hours"] += [{"t": h["t"], "level": h["level"], **{k: h[k] for k in ("p_gruen", "p_nicht_rot", "ens_p_rot", "chance_basis", "niederschlag_pct") if k in h}}
                            for h in folge if h["t"] not in schon]
         if not any(e["issued"][:13] == entry["issued"][:13] for e in flog):          # eine Ausgabe je Stunde (Log bleibt klein)
             flog.append(entry)
@@ -329,7 +323,7 @@ def main():
             log("NOTAM fehlgeschlagen:", e)
             ntm = {"ok": False, "konfiguriert": True, "hinweis": notam.HINWEIS_AUS, "items": []}
 
-    hb = heartbeat(now, prev, t0, t0e, obs, metars, om, vis_d, d2, eu, status, dwd, sat, wcam, ens)
+    hb = heartbeat(now, prev, t0, t0e, obs, metars, om, vis_d, d2, eu, status, dwd, sat, wcam, ens, om_stand)
     doc = {
         "quelle": "DWD ICON-D2 (opendata.dwd.de)", "generated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),  # UTC, Zeitpunkt des Schreibens: Karte (Stand/Alter) und Worker lesen es
         "notams": ntm,
@@ -339,7 +333,7 @@ def main():
         "basis_guard_aktiv": any(h["basis_guard"] for h in hours_legacy), "metar_basis_ft": bew["deckel"]["basis_ft"],
         "modellfehler_24h": (verif or {}).get("24h"), "sicht_stunden": sicht_legacy, "sicht_info": {**vis_info, "obs_vis_km": bew["deckel"]["sicht_km"], "guard_aktiv": bool(bew["deckel"]["sicht_km"] is not None and bew["deckel"]["sicht_km"] < 5.0)},
         "stunden": hours_legacy,
-        "bewertung": {"version": 2, "regel_version": ctx["regeln"], "erzeugt": iso(now), "vom_fluglehrer_zu_bestaetigen": not CFG["platzrunde"]["vom_fluglehrer_bestaetigt"],
+        "bewertung": {"version": 2, "regel_version": ctx["regeln"], "erzeugt": iso(now),
                       "schwellen": {"platzrunde": CFG["platzrunde"], "stufen": CFG["stufen"], "platz": CFG["platz"], "klassen": CFG["klassen"], "fenster": CFG["fenster"], "dichtehoehe": CFG["dichtehoehe"],
                                     "modi": CFG.get("modi"), "anzeige": CFG.get("anzeige"), "umkreis": CFG.get("umkreis"), "notam": CFG.get("notam"), "vorschau": CFG.get("vorschau"),
                                     "betrieb": {k: CFG["betrieb"][k] for k in ("alter_hinweis_min", "alter_warn_min", "alter_veraltet_min", "ha_info_min")}},
@@ -353,6 +347,7 @@ def main():
         if edja:                              # NVFR (EDJA) mit den Modelldaten von EDJA statt von EDNH
             doc["bewertung"].setdefault("modi", {})["nvfr"] = edja
         trend_log.save(OUT, verlauf)
+        ctx["roh"].speichern(OUT)
         doc["umland"] = plaetze.umland(CFG, orte, now, places=PLAETZE)      # Modellwerte der METAR-Stationen (Vorschau ohne gueltiges TAF)
         quelle_dazu(hb, "Weitere Plätze", len(orte) >= len(PLAETZE))
         jsave("icond2.json", doc)
@@ -424,14 +419,14 @@ def quelle_dazu(hb, name, ok):
             hb["status"] = "degradiert"
 
 
-def heartbeat(now, prev, t0, t0e, obs, metars, om, vis_d, d2, eu, status, dwd=None, sat=None, wcam=None, ens=None):
+def heartbeat(now, prev, t0, t0e, obs, metars, om, vis_d, d2, eu, status, dwd=None, sat=None, wcam=None, ens=None, om_stand=None):
     fehler_prev = ((prev.get("bewertung") or {}).get("heartbeat") or {}).get("fehler_in_folge", {})
     quellen = [
         {"name": "ICON-D2", "ok": "icon-d2" not in net.FAILS, "alter_h": round((now - t0).total_seconds() / 3600, 1), "lauf": iso(t0)},
         {"name": "ICON-EU", "ok": "icon-eu" not in net.FAILS and t0e is not None, "alter_h": None if t0e is None else round((now - t0e).total_seconds() / 3600, 1)},
         {"name": "METAR", "ok": bool(obs), "anzahl": len(obs), "alter_min": max((o["age"] for o in obs), default=None)},
         {"name": "TAF", "ok": "taf" not in net.FAILS},
-        {"name": "Open-Meteo", "ok": bool(om)}, {"name": "Sichtkalibrierung", "ok": bool(vis_d)},
+        {"name": "Open-Meteo", "ok": bool(om) and om_stand is None, **({"hinweis": f"Stand {om_stand}"} if om_stand else {})}, {"name": "Sichtkalibrierung", "ok": bool(vis_d)},
         {"name": "ECMWF-Ensemble", "ok": bool(ens)},
         {"name": "DWD-Stationen", "ok": bool(dwd), "anzahl": len(dwd or {}), "optional": True},
         {"name": "Satellit", "ok": bool(sat) and not sat.get("veraltet"), "alter_min": (sat or {}).get("alter_min"), "optional": True},

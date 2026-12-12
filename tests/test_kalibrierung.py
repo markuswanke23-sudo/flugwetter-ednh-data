@@ -115,3 +115,15 @@ def test_referenz_nimmt_den_platz_vor_den_nachbarn():
 def test_ensemble_faktor_wird_nur_aus_vortages_vorhersagen_bewertet():
     r = kb.faktoren([(1.0, 0.4, True), (1.0, 0.8, False), (1.0, 0.0, True)])
     assert r["n"] == 2 and r["brier"][0.0] == pytest.approx(0.5) and r["brier"][0.5] == pytest.approx(0.2)   # p_rot 0 zaehlt nicht
+
+
+def test_regen_wahrscheinlichkeit_gegen_metar_wetter():
+    assert verify.regnet("-RA BR") and verify.regnet("SHSN") and verify.regnet("+TSRA") and verify.regnet("FZDZ")
+    assert not verify.regnet("BR") and not verify.regnet("VCSH") and not verify.regnet("RERA") and not verify.regnet("")
+    flog = [{"issued": "2026-12-11T08:00Z", "hours": [{"t": "2026-12-11T09:00Z", "niederschlag_pct": 30}, {"t": "2026-12-11T10:00Z", "niederschlag_pct": 90}]},
+            {"issued": "2026-12-11T09:55Z", "hours": [{"t": "2026-12-11T09:00Z", "niederschlag_pct": 100}], "ref": {"t": "2026-12-11T08:50Z", "n_wx": 4, "n_regen": 1}},
+            {"issued": "2026-12-11T10:55Z", "hours": [], "ref": {"t": "2026-12-11T09:50Z", "n_wx": 2, "n_regen": 2}}]
+    r = kb.regen_auswerten(flog, 1)
+    z = {x["bucket"]: x for x in r["zeilen"]}
+    assert r["n"] == 2 and z["21-40"]["gemeldet"] == 25 and z["81-100"]["gemeldet"] == 100       # Vorlauf 0 zaehlt nicht
+    assert kb.regen_auswerten(flog, 2)["zeilen"][1]["gemeldet"] is None

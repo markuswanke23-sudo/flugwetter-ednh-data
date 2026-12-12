@@ -251,11 +251,6 @@ def test_metar_ohne_wolkenangabe_ist_nicht_wolkenlos():
     trueb = ml.normalize_metar({**roh("ETSL", kopf.format("ETSL") + "////// 01/M02 Q1019"), "visib": 0.5}, cfg, now)
     assert list(ml.aggregate([trueb], cfg)["stufen"].values()) == [2]          # schlechte Sicht zaehlt auch ohne Wolken
 
-    # Trend: eine fehlende Wolkenangabe ist keine Besserung
-    tief = roh("ETSL", kopf.format("ETSL") + "OVC003 01/M02 Q1019", [{"cover": "OVC", "base": 300}], alt_min=130)
-    jetzt = roh("ETSL", kopf.format("ETSL") + "////// 01/M02 Q1019", alt_min=10)
-    assert ml.obs_trend([tief, jetzt], cfg, now) == 0
-
     # Wind zaehlt weiter
     boeig = obs("ETSL", "METAR ETSL 120720Z AUTO 35020G30KT 9999 // ////// 01/M02 Q1019", wdir=350, wspd=20, wgst=30)
     assert rt.wind_probs(cfg, 5, 8, 260)[2] == 0

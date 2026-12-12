@@ -17,7 +17,6 @@ import metarlib as ml
 import net
 import omdata
 import trend as trend_log
-import umland as referenzplaetze          # nicht 'umland': so heisst hier schon eine Funktion
 import visibility as vis
 from fwutil import floor_hour, iso, parse_iso
 from net import log
@@ -186,25 +185,6 @@ def _model(d2, eu, t0, t0e, icao, alter_h):
     return pts, {"ring": im.ring_d2(pts, t0), "base": base, "alter_h": alter_h, "incomplete": not d2.get("komplett", True), "lauf": iso(t0)}
 
 
-def referenz_modell(cfg, places, d2, t0, now, cal, omc=None):
-    """Modellwerte der laufenden Stunde an den METAR-Plaetzen: {icao: {"basis": ft ueber Platzhoehe, "sicht": km}}.
-    Grundlage fuer die begrenzte Korrektur aus den Referenzplaetzen (umland.korrektur)."""
-    stationen = {s["icao"] for s in cfg["stationen"]["metar"]}
-    da = d2["model"][0].get("plaetze", {})
-    orte = [p for p in places if (p.get("metar") or p["icao"] in stationen) and p["icao"] in da]
-    if not orte:
-        return {}
-    omc = omc or fetch_calvars(orte)
-    pool = station_pool(cfg, places)
-    key = iso(floor_hour(now))
-    out = {}
-    for p in orte:
-        samples = im.samples_d2(im.point_model(d2["model"], p["icao"]), t0).get(key)
-        dist = _vis(config_for(cfg, p, pool), cal, omc[p["icao"]])[0].get(key) if p["icao"] in omc else None
-        out[p["icao"]] = referenzplaetze.modellwerte(samples, dist)
-    return out
-
-
 def build_place(ctx_main, cfg_p, p, model, metars, om, ens, cal, omc):
     """-> (ctx, vis_voll) fuer diesen Platz; ctx wie in dwd_icond2.main."""
     now_ts = ctx_main["now"].timestamp()
@@ -215,11 +195,16 @@ def build_place(ctx_main, cfg_p, p, model, metars, om, ens, cal, omc):
         obs = own
     vis_d, vis_full = _vis(cfg_p, cal, omc)
     ctx = {"cfg": cfg_p, "now": ctx_main["now"], "obs": obs, "agg": ml.aggregate(obs, cfg_p),
-           "obs_trend": ml.obs_trend([m for m in metars if not own or m.get("icaoId") == p["icao"]], cfg_p, now_ts),
            "model": model, "vis": vis_d, "vis_quelle": ctx_main["vis_quelle"], "om": om, "ens": ens, "taf": ctx_main["taf"],
-           "dwd": {}, "sat": None, "webcam": None, "feedback": [], "gelernt": None, "verlauf": ctx_main.get("verlauf"), "regeln": ctx_main.get("regeln"),
-           "obs_umland": umgebung, "referenz_modell": ctx_main.get("referenz_modell")}
+           "dwd": {}, "sat": None, "webcam": None, "feedback": [], "gelernt": None, "verlauf": ctx_main.get("verlauf"), "regeln": ctx_main.get("regeln"), "roh": ctx_main.get("roh"),
+           "obs_umland": umgebung}
     return ctx, vis_full
+
+
+def vergleichen(ctx, key, stunden, now):
+    """"vor" an die Stunden haengen (Vorhersage von gestern, nach Regelaenderung aus den Rohwerten neu bewertet)."""
+    roh = ctx.get("roh")
+    return trend_log.anwenden(ctx["verlauf"], key, stunden, now, ctx.get("regeln"), None if roh is None else roh.zugriff(ctx, key, now))
 
 
 def document(ctx, bew, now, t0, t0e, hours_legacy, sicht_legacy, compact):
@@ -227,11 +212,11 @@ def document(ctx, bew, now, t0, t0e, hours_legacy, sicht_legacy, compact):
     nvfr = assess.build_mode(ctx, "nvfr")
     bew["stunden"] = compact(bew["stunden"])
     if verlauf is not None:
-        bew["vor_stand"] = trend_log.anwenden(verlauf, f"{ic}:vfr", bew["stunden"], now, ctx.get("regeln"))
+        bew["vor_stand"] = vergleichen(ctx, f"{ic}:vfr", bew["stunden"], now)
     if nvfr:
         nvfr["stunden"] = compact(nvfr["stunden"])
         if verlauf is not None:
-            nvfr["vor_stand"] = trend_log.anwenden(verlauf, f"{ic}:nvfr", nvfr["stunden"], now, ctx.get("regeln"))
+            nvfr["vor_stand"] = vergleichen(ctx, f"{ic}:nvfr", nvfr["stunden"], now)
         bew["modi"] = {"nvfr": nvfr}
     bew["modelle"] = {"basis": "ICON-D2 bis +48 h, danach ICON-EU", "sicht": ctx["vis_quelle"]}
     return {"icao": ctx["cfg"]["platz"]["icao"], "generated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -250,7 +235,7 @@ def mittelpunkt(ctx_main, cfg, m, pool, d2, eu, t0, t0e, alter_h, metars, om, ca
             continue
         stunden = compact(bew["stunden"])
         if ctx.get("verlauf") is not None:
-            trend_log.anwenden(ctx["verlauf"], f"{m['icao']}:{mode}", stunden, ctx_main["now"], ctx.get("regeln"))
+            vergleichen(ctx, f"{m['icao']}:{mode}", stunden, ctx_main["now"])
         out[mode] = {"stunden": stunden, "rwy": bew["rwy"]}
     return out
 

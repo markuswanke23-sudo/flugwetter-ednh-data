@@ -5,7 +5,7 @@ Vorhersage  forecast_log.json: p_gruen und p_nicht_rot je Stunde.
             folgetage = Vortag oder frueher (nur hier zaehlt das ECMWF-Ensemble)
 Wahrheit    am Platz  = Pilot-Rueckmeldung, Webcam oder METAR des Platzes
             Nachbarn  = METAR der Umgebung. Teils zirkulaer: dieselben Meldungen begrenzen die Vorhersage bis +12 h.
-            Bewertet wird mit den Schwellen der Bewertung (Sicht, Basis, Wind). Niederschlag und Gewitter fehlen in der Wahrheit.
+            Bewertet wird mit den Schwellen der Bewertung (Sicht, Basis, Wind). Niederschlag und Gewitter fehlen in der Wahrheit (PoP hat eine eigene Tabelle).
 Eine Trefferquote steht erst da, wenn der Bereich verifikation.min_stunden_je_bucket verschiedene Stunden hat.
 """
 import json
@@ -99,6 +99,28 @@ def tabelle(paare, min_stunden):
     return {"n": len(paare), "stunden": len({x[2] for x in paare}), "zeilen": zeilen, "brier": brier}
 
 
+REGEN_BUCKETS = ((0, 20), (21, 40), (41, 60), (61, 80), (81, 100))
+
+
+def regen_auswerten(flog, min_stunden):
+    """Niederschlagswahrscheinlichkeit (niederschlag_pct im Log, Vorlauf ab 1 h) gegen das METAR-Wetter der Referenzplaetze."""
+    wahr = {stunde(r["t"]): r["n_regen"] / r["n_wx"] for r in (e.get("ref") for e in flog) if r and r.get("t") and r.get("n_wx")}
+    paare = []
+    for e in flog:
+        for h in e["hours"]:
+            k = stunde(h["t"])
+            if h.get("niederschlag_pct") is None or k not in wahr or (parse_iso(h["t"]) - parse_iso(e["issued"])).total_seconds() < 1800:
+                continue
+            paare.append((h["niederschlag_pct"], wahr[k], k))
+    zeilen = []
+    for a, b in REGEN_BUCKETS:
+        teil = [x for x in paare if a <= x[0] <= b]
+        st = len({x[2] for x in teil})
+        zeilen.append({"bucket": f"{a}-{b}", "n": len(teil), "stunden": st, "pop_mittel": sum(x[0] for x in teil) / len(teil) if teil else None,
+                       "gemeldet": 100 * sum(x[1] for x in teil) / len(teil) if teil and st >= min_stunden else None})
+    return {"n": len(paare), "stunden": len({x[2] for x in paare}), "zeilen": zeilen}
+
+
 def auswerten(flog, verif, cfg):
     w = wahrheit(flog, verif, cfg)
     min_stunden = cfg.get("verifikation", {}).get("min_stunden_je_bucket", 20)
@@ -130,7 +152,7 @@ def auswerten(flog, verif, cfg):
                 herkunft[wk["herkunft"]] = herkunft.get(wk["herkunft"], 0) + 1
     mit_ref = [e["ref"] for e in flog if e.get("ref")]
     fehlt = [f for f in REF_FELDER if not any(f in r for r in mit_ref)]   # Feld vorhanden, Wert darf fehlen (keine Boeen)
-    return {"stunden": len(stunden), "herkunft": herkunft, "min_stunden": min_stunden,
+    return {"stunden": len(stunden), "herkunft": herkunft, "min_stunden": min_stunden, "regen": regen_auswerten(flog, min_stunden),
             "tabellen": {k: tabelle(v, min_stunden) for k, v in paare.items()},
             "ensemble": {**faktoren(ensemble), "stunden": len(ens_stunden)},
             "eintraege": len(flog), "eintraege_mit_ref": len(mit_ref), "fehlende_felder": fehlt,
@@ -145,7 +167,7 @@ def bericht(r):
          + f", davon {r['eintraege_mit_ref']} mit Referenzbeobachtung.",
          f"Geprüfte Stunden: {r['stunden']} (Referenz: {h.get('log', 0)} voll, {h.get('ersatz', 0)} nur Sicht/Basis, {h.get('pilot', 0)} Pilot/Webcam).",
          f"Trefferquote erst ab {r['min_stunden']} verschiedenen Stunden je Bereich; darunter „zu wenig“.",
-         "Niederschlag und Gewitter sind in der Wahrheit nicht enthalten."]
+         "Niederschlag und Gewitter sind in der Wahrheit der Trefferquote nicht enthalten (eigene Tabelle unten)."]
     if r["fehlende_felder"]:
         z.append("Im Log fehlen (noch) diese Referenzfelder: " + ", ".join("ref." + f for f in r["fehlende_felder"]) + ".")
     belegt = False
@@ -168,6 +190,13 @@ def bericht(r):
                         belegt = True
                     quote = pz(x["treffer"]) if x["treffer"] is not None else "zu wenig" if x["n"] else "-"
                     z.append(f"| {x['bucket']} % | {x['n']} | {x['stunden']} | {pz(x['chance_mittel'])} | {quote} |")
+    ns = r["regen"]
+    z += ["", "## Niederschlag: Wahrscheinlichkeit gegen METAR-Wetter der Referenzplätze", "", f"{ns['n']} Vorhersagen zu {ns['stunden']} Stunden."]
+    if ns["n"]:
+        z += ["", "| PoP | Vorhersagen | Stunden | PoP im Mittel | Plätze mit Niederschlag |", "|---|---|---|---|---|"]
+        for x in ns["zeilen"]:
+            quote = f"{x['gemeldet']:.0f} %" if x["gemeldet"] is not None else "zu wenig" if x["n"] else "-"
+            z.append(f"| {x['bucket']} % | {x['n']} | {x['stunden']} | " + ("-" if x["pop_mittel"] is None else f"{x['pop_mittel']:.0f} %") + f" | {quote} |")
     e = r["ensemble"]
     z += ["", "## ECMWF-Ensemble (Folgetage, Stunden mit Läufen über der Rotgrenze)", "",
           f"{e['n']} Vorhersagen zu {e['stunden']} Stunden."]

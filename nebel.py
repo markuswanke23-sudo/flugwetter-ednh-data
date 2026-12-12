@@ -1,4 +1,4 @@
-"""Nebelrisiko je Stunde als Punktescore (Startwerte in der Konfiguration, platzrunde.nebel).
+"""Nebelrisiko je Stunde als Punktescore (Werte in der Konfiguration, platzrunde.nebel).
 
 Merkmale am Platz: Spread, Wind, klare Nacht davor (nur vormittags), Inversion (850 hPa waermer als am Boden), Modellsicht,
 Wettercode 45/48, dazu BR/FG an einem Referenzplatz (erste Stunden). Klasse 2 (hoch): rot. Klasse 1 (mittel): hoechstens orange.
@@ -57,7 +57,7 @@ def bewerte(cfg, om_stunde, sicht_km, code, referenz_dunst=False, nacht_klar=Non
         plus("sicht", f"Modellsicht unter {n['sicht_km']:g} km")
     if code is not None:
         plus("code", f"Wettercode {code}")
-    if referenz_dunst:
+    if referenz_dunst and p.get("referenz"):
         plus("referenz", "Dunst/Nebel im Umland")
     klasse = 2 if punkte >= n["hoch_ab"] else 1 if punkte >= n["mittel_ab"] else 0
     if code is not None:                                  # Modell meldet Nebel: hoch, ausser Sicht und Spread sprechen dagegen

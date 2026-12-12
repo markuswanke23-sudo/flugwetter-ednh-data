@@ -88,3 +88,32 @@ def test_vergleich_ohne_ensemble_anteil():
     neu = stunden(JETZT + timedelta(hours=30))
     trend.anwenden(log, "X", neu, JETZT + timedelta(hours=26))
     assert neu[0]["vor"] == [0, 0.8, 0.95]
+
+
+class _Roh:
+    """Gespeicherte Rohwerte: liefert die mit neuen Regeln bewerteten Stunden."""
+    def __init__(self, neu):
+        self._neu, self.gemerkt = neu, []
+
+    def neu(self, t):
+        return self._neu
+
+    def merken(self, t):
+        self.gemerkt.append(t)
+
+
+def test_nach_regelaenderung_werden_fruehere_laeufe_neu_bewertet():
+    log, spaeter = {}, JETZT + timedelta(hours=26)
+    ziel = JETZT + timedelta(hours=30)
+    trend.anwenden(log, "X", stunden(ziel), JETZT, "alt", _Roh(None))
+    jetzt = stunden(ziel, level=1, pg=0.3)
+    roh = _Roh(stunden(ziel, level=2, pg=0.0, pn=0.2))                  # derselbe Lauf, mit den neuen Regeln bewertet
+    assert trend.anwenden(log, "X", jetzt, spaeter, "neu", roh) == JETZT.strftime("%Y-%m-%dT%H:%MZ")
+    assert jetzt[0]["vor"] == [2, 0.0, 0.2] and log["X"][0]["r"] == "neu"
+    assert roh.gemerkt == [spaeter.strftime("%Y-%m-%dT%H:%MZ")]
+
+
+def test_niederschlag_geht_mit_in_den_vergleich():
+    h = {"level": 1, "p_gruen": 0.0, "p_nicht_rot": 0.6, "niederschlag_pct": 40, "nds_f": 0.85}
+    assert trend._werte(trend._code(h)) == [1, 0.0, 0.6, 40, 0.85]
+    assert trend._werte(10000 + 20 * 100 + 20) == [1, 1.0, 1.0]           # alte Aufnahmen ohne Niederschlag

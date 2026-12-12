@@ -1,3 +1,4 @@
+import copy
 from datetime import datetime, timedelta, timezone
 
 import assess
@@ -274,11 +275,11 @@ def test_stundenwerte_fuer_niederschlag_nehmen_den_unguenstigeren_rand():
     om = {"2026-12-12T10:00Z": {"precipitation_probability": 10, "precipitation": 0.0, "weather_code": 3, "cape": 20},
           "2026-12-12T11:00Z": {"precipitation_probability": 40, "precipitation": 1.4, "weather_code": 80, "cape": 10}}
     t = datetime(2026, 12, 12, 10, tzinfo=timezone.utc)
-    assert assess.niederschlag_stunde(om, t) == {"pp": 40, "mm": 1.4, "wc": 80, "cape": 20}
+    assert assess.niederschlag_stunde(CFG, om, t) == {"pp": 40, "mm": 1.4, "wc": 80, "cape": 20}
     om["2026-12-12T10:00Z"]["weather_code"] = 95                        # Gewitter geht vor, auch wenn der andere Code groesser waere
     om["2026-12-12T11:00Z"]["weather_code"] = 100
-    assert assess.niederschlag_stunde(om, t)["wc"] == 95
-    assert assess.niederschlag_stunde({}, t) == {}
+    assert assess.niederschlag_stunde(CFG, om, t)["wc"] == 95
+    assert assess.niederschlag_stunde(CFG, {}, t) == {}
 
 
 def test_tagesstufe_kurze_spitze_zaehlt_nicht():
@@ -377,14 +378,46 @@ def test_basisfehler_zaehlt_nur_messungen_mit_wolkenschicht():
     assert ohne["base_schicht"] is None and mit["base_schicht"] == 2400 and mit["base"] > 2400
 
 
-def test_zusatzhinweise_vergaser_und_scherung():
+def test_zusatzhinweis_scherung():
     import hinweise
     om = lambda t, td, **w: {"temperature_2m": t, "dew_point_2m": td, **w}
-    assert hinweise.vergaser(CFG, om(10, 7)) == "Vergaservereisung: hohes Risiko"
-    assert hinweise.vergaser(CFG, om(10, 2)) == "Vergaservereisung: möglich"
-    assert hinweise.vergaser(CFG, om(10, -5)) is None and hinweise.vergaser(CFG, om(-8, -9)) is None and hinweise.vergaser(CFG, om(25, 22)) is None
     wind = dict(wind_speed_10m=5, wind_direction_10m=90, wind_speed_850hPa=18, wind_direction_850hPa=270,
                 wind_speed_900hPa=8, wind_direction_900hPa=90)
-    assert hinweise.niveau(CFG, wind) == 850                                  # EDNH: 619 m + 2000 ft = 1229 m
+    assert hinweise.niveau(CFG, wind) == 850                                  # EDNH: 620 m + 2000 ft = 1230 m
     assert hinweise.scherung(CFG, om(10, 2, **wind)) == "Windscherung möglich"  # Gegenwind in der Hoehe: 23 kt Unterschied
     assert hinweise.scherung(CFG, om(10, 2, **{**wind, "wind_direction_850hPa": 90})) is None
+
+
+@pytest.mark.parametrize("werte,level,text", [
+    (dict(wc=66, mm=0.0, pp=10), 2, "Gefrierender Regen"),
+    (dict(wc=56, mm=0.1, pp=30), 2, "Gefrierender Niesel"),
+    (dict(wc=71, mm=0.2, pp=10), 1, "Schneefall"),
+    (dict(wc=85, mm=0.5, pp=10), 2, "Schneefall 0,5 mm/h"),
+    (dict(wc=68, mm=0.1, pp=0), 1, "Schneeregen"),
+])
+def test_schnee_und_gefrierender_niederschlag(werte, level, text):
+    art = rt.niederschlag_art(CFG, werte["wc"], 0.5, werte["mm"], None)
+    r = _nds(art=art, **werte)
+    assert (r["level"], r["grund"][0]["text"]) == (level, text)
+    assert r["p_nicht_rot"] == 0.0 if level == 2 else r["p_nicht_rot"] > 0.5
+
+
+def test_niederschlagsart_aus_schneefall_nur_bei_kaelte():
+    a = lambda **k: rt.niederschlag_art(CFG, **{"wc": 61, "temp": 1.5, "mm": 0.7, "schnee_cm": 0.49, **k})
+    assert a() == "Schneefall" and a(schnee_cm=0.14) == "Schneeregen" and a(schnee_cm=0.0) is None and a(temp=2.5) is None
+    om = {"2026-12-12T10:00Z": {"temperature_2m": 0.5, "weather_code": 66, "precipitation": 0.0},
+          "2026-12-12T11:00Z": {"temperature_2m": 1.0, "weather_code": 80, "precipitation": 0.3, "snowfall": 0.0}}
+    got = assess.niederschlag_stunde(CFG, om, datetime(2026, 12, 12, 10, tzinfo=timezone.utc))
+    assert (got["wc"], got["art"]) == (66, "gefrierender Regen")          # gefrierend geht vor dem groesseren Schauercode
+
+
+def test_zeitversatz_und_niederschlag_zaehlen_dieselbe_front_nur_einmal():
+    def std(h, level, p, f=None):
+        return {**_std(13, h, level, p), "p_nicht_rot": p, **({"nds_f": f} if f else {})}
+    heute = [_std(12, 10, 0, 1.0)]
+    p = lambda hs: rt.zeitversatz(CFG, copy.deepcopy(heute + hs))[1]["p_nicht_rot"]
+    # eigene Stunde 30 % Regen (Faktor 0,88), Nachbar mit Regen rot: p ohne Abzug 1,0 -> Zeitversatz 1 - 0,3 x 0,9 = 0,73
+    assert p([std(8, 0, 0.88, 0.88), std(9, 2, 0.1, 0.7)]) == 0.73        # nacheinander waeren es 0,65
+    assert p([std(8, 0, 0.88, 0.88), std(9, 2, 0.1)]) == 0.65             # andere Ursache: beide Abzuege
+    # kleiner Zeitversatz: der Niederschlagsabzug allein ist schon groesser
+    assert p([std(8, 0, 0.88, 0.88), std(9, 1, 0.9, 0.76)]) == 0.88

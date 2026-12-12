@@ -1,22 +1,10 @@
-"""Zusatzhinweise je Stunde: Vergaservereisung und Windscherung. Reine Hinweise im Tagesverlauf, sie aendern keine Stufe."""
+"""Zusatzhinweis je Stunde: Windscherung. Reiner Hinweis im Tagesverlauf, er aendert keine Stufe."""
 import math
 
 from fwconfig import M2FT
 
 # Hoehe der Druckniveaus in der Standardatmosphaere (m ueber Meer)
 NIVEAU_HOEHE_M = {925: 762, 900: 988, 850: 1457, 800: 1949}
-
-
-def vergaser(cfg, om):
-    """Vergaservereisung aus Temperatur und Spread am Platz (Faustregel der Vereisungsdiagramme), sonst None"""
-    v = cfg["zusatzhinweise"]["vergaser"]
-    t, td = (om or {}).get("temperature_2m"), (om or {}).get("dew_point_2m")
-    if t is None or td is None or not v["t_min_c"] <= t <= v["t_max_c"]:
-        return None
-    sp = max(0.0, t - td)
-    if sp <= v["spread_hoch_k"]:
-        return "Vergaservereisung: hohes Risiko"
-    return "Vergaservereisung: möglich" if sp <= v["spread_moeglich_k"] else None
 
 
 def _vektor(kt, grad):
@@ -47,4 +35,4 @@ def scherung(cfg, om):
 def stunde(cfg, om):
     if not cfg.get("zusatzhinweise"):
         return []
-    return [h for h in (vergaser(cfg, om), scherung(cfg, om)) if h]
+    return [h for h in (scherung(cfg, om),) if h]

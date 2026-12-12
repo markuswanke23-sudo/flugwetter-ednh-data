@@ -37,25 +37,25 @@ def test_meldung_am_platz_hat_vorrang_fuer_jetzt_und_naechste_stunde():
     assert res["jetzt"]["level"] == 2 and res["stunden"][1]["level"] == 2 and res["stunden"][2]["level"] == 0   # ab +2 h wieder das Modell
     assert res["deckel"]["basis_ft"] == 200
 
-def test_korrektur_aus_referenzplaetzen_nur_mit_zwei_in_dieselbe_richtung_und_begrenzt():
-    import umland
-    r = lambda ob, mo, v=10.0, mv=10.0: {"basis": ob, "modell_basis": mo, "sicht": v, "modell_sicht": mv}
-    assert umland.korrektur(CFG, [r(1500, 3000), r(2000, 3200)]) == {"basis_ft": -1000, "sicht_km": None}       # Mittel -1350, begrenzt
-    assert umland.korrektur(CFG, [r(2500, 3000), r(2600, 3200), r(3000, 3000)])["basis_ft"] == -600
-    assert umland.korrektur(CFG, [r(1500, 3000)])["basis_ft"] is None                                             # nur ein Platz
-    assert umland.korrektur(CFG, [r(1500, 3000), r(4000, 2000)])["basis_ft"] is None                              # Richtungen uneinig
-    assert umland.korrektur(CFG, [r(1500, 1500, 3.0, 8.0), r(1500, 1500, 4.0, 9.0)])["sicht_km"] == -3.0          # begrenzt
-
-
-def test_korrektur_wirkt_nur_auf_die_ersten_stunden():
+def test_meldungen_anderer_plaetze_veraendern_keinen_wert():
+    """Basis, Sicht, Stufe und Chancen bleiben gleich, egal was die Nachbarn melden oder ihre TAF sagen. Nur der Hinweis aendert sich."""
     now = datetime(2026, 12, 8, 10, 50, tzinfo=timezone.utc)
-    tief = [m(ic, "1050", 6.2, [("BKN", 900)], "", 2, -1) for ic in ("EDJA", "ETSL", "ETHL")]
-    ohne = assess.build(make_ctx(now, tief, base_ft=1800, n=8))
-    mit = assess.build(make_ctx(now, tief, base_ft=1800, n=8, extra={"referenz_modell": {ic: {"basis": 2000, "sicht": 10.0} for ic in ("EDJA", "ETSL", "ETHL")}}))
-    assert ohne["jetzt"]["level"] == 0 and mit["jetzt"]["level"] == 2                  # 1800 - 1000 = 800 ft
-    assert mit["stunden"][0]["angepasst"] and "angepasst" not in mit["stunden"][5]
-    assert mit["stunden"][5]["level"] == 0
-    assert any("Umland-Beobachtung angepasst" in t for t in mit["jetzt"]["begruendung"])
+    andere = ("EDJA", "ETSL", "EDMA", "ETHL")
+    gut = [m(ic, "1050", 6.2, [], "", 3, 0) for ic in andere]
+    schlecht = [m(ic, "1050", 0.4, [("OVC", 200)], "FG", 1, 1) for ic in andere]
+    ts = now.timestamp()
+    taf = {ic: {"validTimeFrom": ts - 3600, "validTimeTo": ts + 86400,
+                "fcsts": [{"timeFrom": ts - 3600, "timeTo": ts + 86400, "visib": "0.3", "clouds": [{"cover": "OVC", "base": 100}]}]} for ic in andere}
+    sat = lambda wolke: {"alter_min": 10, "pixel": {"EDNH": {"wolke": False}, "EDJA": {"wolke": wolke, "top_m": 900}}}
+    cam = {"tag": True, "sicht_klasse": ">8", "konfidenz": "hoch", "ref_ok": True, "absolut": True, "ziel_km": 8, "alter_min": 4, "blauer_himmel": False}
+    for basis_ft in (1800, 9999):
+        a = assess.build(make_ctx(now, gut, base_ft=basis_ft, n=8, extra={"webcam": cam, "sat": sat(False)}))
+        b = assess.build(make_ctx(now, schlecht, base_ft=basis_ft, n=8, taf=taf, extra={"webcam": cam, "sat": sat(True)}))
+        for key in ("stunden", "tage", "deckel"):
+            assert a[key] == b[key], key
+        assert a["umland_hinweis"] is None and b["umland_hinweis"]["plaetze"]
+        assert "umland_korrektur" not in b and not any("angepasst" in h for h in b["stunden"])
+
 
 def test_beobachtung_gut_modell_nebel_setzt_ein_bleibt_rot():
     """Review Nr. 8: Abendnebel setzt ein (Modell <1 km in +1 h), Beobachtung jetzt 10 km: nie 'zu gut' mischen."""
@@ -317,9 +317,10 @@ def test_umland_hinweis_nur_aus_luv_oder_nachbarsektor_mit_ankunftszeit():
     assert umland.hinweis(CFG, [r("A", 20, 270, 5000, 4.0), r("B", 30, 260, 5000, 4.5)], 0, 270, 2)["plaetze"] == ["A", "B"]
 
 
-def test_dunst_am_referenzplatz_zaehlt_nur_als_ein_punkt_im_nebelscore():
+def test_dunst_am_referenzplatz_zaehlt_nicht_mit():
+    """Gewicht 0 in der Konfiguration: Dunst oder Nebel anderswo aendert die Stufe am Platz nicht."""
     now = datetime(2026, 12, 8, 10, 50, tzinfo=timezone.utc)
     ohne = assess.build(make_ctx(now, CLEAR_DAY, n=4))
     mit = assess.build(make_ctx(now, MEM_FOG, n=4))
-    assert ohne["jetzt"]["level"] == 0                                    # Spread 1 K und schwacher Wind allein: kein Nebel
-    assert mit["jetzt"]["level"] == 1 and any("Umland" in g["text"] for g in mit["jetzt"]["grund"])
+    assert CFG["platzrunde"]["nebel"]["punkte"]["referenz"] == 0
+    assert ohne["stunden"] == mit["stunden"] and ohne["jetzt"]["level"] == 0

@@ -28,6 +28,7 @@ jobs:
           cache-dependency-path: requirements.txt
       - run: pip install -r requirements.txt
       # Modell-Zwischenspeicher (model_cache*.json, grid_cache.json, Teil-Checkpoint) liegen NICHT im Git, sondern im Actions-Cache.
+      # Ebenso die Rohstundenwerte der letzten 36 h (roh_laeufe.json.gz, fuer die Pfeile nach Regelaenderungen).
       # Schluessel = Inhaltshash: gespeichert wird nur, wenn sich etwas geaendert hat; restore-keys holt den juengsten Stand.
       - name: Zwischenspeicher laden
         uses: actions/cache/restore@v4
@@ -38,6 +39,8 @@ jobs:
             grid_cache.json
             model_partial.json
             plaetze_cache.json
+            roh_laeufe.json.gz
+            om_cache.json
           key: fwcache-none
           restore-keys: fwcache-
       - name: Daten berechnen
@@ -61,7 +64,9 @@ jobs:
             grid_cache.json
             model_partial.json
             plaetze_cache.json
-          key: fwcache-${{ hashFiles('model_cache.json', 'model_cache_eu.json', 'grid_cache.json', 'model_partial.json', 'plaetze_cache.json') }}
+            roh_laeufe.json.gz
+            om_cache.json
+          key: fwcache-${{ hashFiles('model_cache.json', 'model_cache_eu.json', 'grid_cache.json', 'model_partial.json', 'plaetze_cache.json', 'roh_laeufe.json.gz', 'om_cache.json') }}
       - name: Ausgabe pruefen
         id: validate
         if: always() && (steps.calc.outcome == 'success' || steps.calc.outcome == 'failure')

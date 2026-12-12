@@ -77,3 +77,10 @@ def test_modellvergleich_bericht_erst_nach_7_tagen():
     fehler["2026-12-07T10:00Z"] = fehler["2026-12-01T10:00Z"]
     r = verify.model_report(fehler, datetime(2026, 12, 8, tzinfo=timezone.utc))
     assert r["bericht_bereit"] and r["variablen"]["vis"]["besser"] == "ICON-D2" and r["variablen"]["spread"]["besser"] == "gleichwertig"
+
+
+def test_modell_gegen_messung_ohne_werte_am_sichtdeckel(tmp_path):
+    ctx = make_ctx(NOW, BAD, n=4)
+    d24 = _run(tmp_path, ctx, _flog(0, vis=10.0))["24h"]                  # Vorhersage am Deckel: kein Sichtvergleich
+    assert d24["n_sicht"] == 0 and d24["sicht_median_km"] is None and d24["min_n"] == 6 and d24["stationen"]
+    assert _run(tmp_path / "..", ctx, _flog(0, vis=8.0))["24h"]["n_sicht"] >= 1

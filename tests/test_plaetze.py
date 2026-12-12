@@ -15,7 +15,7 @@ def test_liste_vollstaendig_und_edmk_mit_zwei_pisten():
     ids = [p["icao"] for p in PLACES]
     assert len(ids) == len(set(ids)) >= 23 and ids[0] == "EDNH"
     assert "EDNH" not in [p["icao"] for p in plaetze.points(CFG, PLACES)]
-    assert next(p for p in PLACES if p["icao"] == "EDMK")["rwy_kurs2"] == 160
+    assert next(p for p in PLACES if p["icao"] == "EDMK")["rwy_kurs2"] == 167
 
 
 def test_konfiguration_je_platz_mit_eigenem_metar_ohne_division_durch_null():
@@ -67,7 +67,7 @@ def test_eigener_metar_hebt_modellnebel_nur_am_eigenen_platz():
     def jetzt(ic):
         c = plaetze.config_for(CFG, next(p for p in PLACES if p["icao"] == "EDDM"), pool)
         obs = ml.latest_per_station([{"icaoId": ic, "obsTime": int(now.timestamp()), "visib": "6+", "clouds": [], "rawOb": ic}], c, now.timestamp())
-        ctx = {"cfg": c, "now": now, "obs": obs, "agg": ml.aggregate(obs, c), "obs_trend": None, "model": model, "vis": {}, "om": {}, "ens": {},
+        ctx = {"cfg": c, "now": now, "obs": obs, "agg": ml.aggregate(obs, c), "model": model, "vis": {}, "om": {}, "ens": {},
                "taf": {}, "dwd": {}, "sat": None, "webcam": None, "feedback": [], "gelernt": None}
         return assess.build(ctx)["stunden"][0]["p_basis_ok"]
 
@@ -97,15 +97,3 @@ def test_streckenmitten_nur_fuer_weite_ziele_und_ohne_piste():
     c = plaetze.config_for(CFG, m["EDDM"], [])
     assert plaetze.assess.rt.runways(c) == []
     assert plaetze.assess.rt.wind_probs(c, 18, 24, 200)[3] == 0        # ohne Piste zaehlt kein Seitenwind
-
-
-def test_modellwerte_an_den_referenzplaetzen(monkeypatch):
-    """Grundlage der Korrektur 0-3 h: je METAR-Platz Basis und Sicht des Modells zur laufenden Stunde."""
-    from datetime import datetime, timezone
-    now = datetime(2026, 12, 12, 14, 20, tzinfo=timezone.utc)
-    monkeypatch.setattr(im, "point_model", lambda model, icao: icao)
-    monkeypatch.setattr(im, "samples_d2", lambda m, t0: {"2026-12-12T14:00Z": [1500, 2000, 2500, 3000]})
-    monkeypatch.setattr(plaetze, "_vis", lambda cfg, cal, omc: ({"2026-12-12T14:00Z": rt.Dist.point(8.0, cfg["klassen"]["sicht_km"])}, {}))
-    d2 = {"model": [{"plaetze": {"EDJA": 1, "ETSL": 1}}]}
-    out = plaetze.referenz_modell(CFG, PLACES, d2, now, now, {}, omc={"EDJA": {}, "ETSL": {}})
-    assert out == {"EDJA": {"basis": 2000, "sicht": 8.0}, "ETSL": {"basis": 2000, "sicht": 8.0}}

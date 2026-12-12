@@ -1,8 +1,8 @@
 """Gesamtbewertung eines Platzes (Konfiguration cfg["platz"]).
 
 Grundlage ist das Modell am Platzpunkt (ICON-D2/EU + Sichtkalibrierung). Meldet der Platz selbst METAR, hat es Vorrang fuer die laufende
-und die naechste Stunde. Meldungen anderer Plaetze aendern die Stufe nicht; sie liefern nur den Umland-Hinweis und eine begrenzte
-Modellkorrektur fuer die ersten Stunden (umland.py). Beobachtungen am Platz selbst (Webcam, Pilot-Rueckmeldung) koennen die Werte deckeln.
+und die naechste Stunde. Meldungen anderer Plaetze aendern die Stufe nicht; sie liefern nur den Umland-Hinweis.
+Beobachtungen am Platz selbst (Webcam, Pilot-Rueckmeldung) koennen die Werte deckeln.
 """
 from datetime import timedelta
 
@@ -52,10 +52,6 @@ def dissolution(ctx):
     if len(sp) == 2 and (sp[1] - sp[0]) / 3.0 >= ac["spread_trend_k_pro_h_min"]:
         pts += 1
         why.append(f"Spread steigt ({sp[0]:.1f} → {sp[1]:.1f} K in 3 h)")
-    tr = ctx.get("obs_trend")
-    if tr is not None and tr >= 1:
-        pts += 1
-        why.append("Beobachtung der Nachbarplätze bessert sich")
     mb = ctx["model"]["base"]
     b0, b3 = mb.get(k(0)), mb.get(k(3))
     if b0 and b3:
@@ -63,11 +59,6 @@ def dissolution(ctx):
         if q3 >= max(1.5 * q0, cfg["platzrunde"]["gelb"]["basis_agl_ft"]):
             pts += 1
             why.append("ICON hebt die Basis in 3 h")
-    ts3 = (t0 + timedelta(hours=3)).timestamp()
-    imp = [ic for ic, taf in (ctx.get("taf") or {}).items() if ml.station_meta(cfg).get(ic, {}).get("km", 99) <= 40 and _taf_level(taf, ts3, cfg, ic) == 0]
-    if imp:
-        pts += 1
-        why.append("TAF " + "/".join(imp) + " erwartet Besserung")
     return pts, why
 
 
@@ -131,11 +122,8 @@ def local_evidence(ctx):
     if sat and sat.get("pixel"):
         ic = cfg["platz"]["icao"]
         e = sat["pixel"].get(ic)
-        others = {k: v for k, v in sat["pixel"].items() if k != ic}
-        cl = [k for k, v in others.items() if v.get("wolke")]
-        if e is not None and not e.get("wolke") and cl:
-            vis_for.append({"quelle": "satellit", "text": f"Satellit: {ic}-Pixel wolkenfrei, {'/'.join(cl)} bewölkt ({sat.get('alter_min', '?')} min alt)", "alter_min": sat.get("alter_min")})
-            base_for.append(vis_for[-1])
+        if e is not None and not e.get("wolke"):
+            notes.append(f"Satellit: {ic}-Pixel wolkenfrei ({sat.get('alter_min', '?')} min alt)")
         elif e is not None and e.get("wolke") and (e.get("top_m") is None or e["top_m"] <= 3500):
             against.append({"quelle": "satellit", "text": f"Satellit: Wolke über {ic} (Top {int(e['top_m'])} m)" if e.get("top_m") else f"Satellit: Wolke über {ic}", "aspekt": "basis", "alter_min": sat.get("alter_min")})
     for fb in ctx.get("feedback") or []:
@@ -151,9 +139,8 @@ def local_evidence(ctx):
                 caps.append(("vis", gy["sicht_km"] - 0.01, "Pilot"))
                 caps.append(("base", gy["basis_agl_ft"] - 1, "Pilot"))
     g = ctx.get("gelernt")
-    if g and g.get("ok"):
-        vis_for.append({"quelle": "gelernt", "text": g["text"], "alter_min": None})
-        base_for.append(vis_for[-1])
+    if g and g.get("ok"):          # gelernt je Lage der Nachbarplaetze: nur zur Information, kein Beleg
+        notes.append(g["text"])
     against_vis = [a for a in against if a["aspekt"] in ("sicht", "beides")]
     against_base = [a for a in against if a["aspekt"] in ("basis", "beides")]
     return {
@@ -314,9 +301,7 @@ def build(ctx):
     own_base = None if own is None else own["base_agl"]
     own_vis = None if own is None else own["vis"]
     obs_level = ml.level_of(own_vis, own_base, cfg) if (own_base is not None or own_vis is not None) else None
-    refs = umland.referenzen(cfg, ctx.get("obs_umland") or obs, ctx.get("referenz_modell"))
-    bias = umland.korrektur(cfg, refs)
-    anteil = cfg["umland"]["bias_anteil_je_stunde"]
+    refs = umland.referenzen(cfg, ctx.get("obs_umland") or obs)          # nur fuer den Hinweis, sie veraendern keinen Wert
     gewicht = nc["platz_metar_gewicht"]
 
     w_by_day = {}
@@ -345,18 +330,10 @@ def build(ctx):
             blockers.append(f"Modelldaten veraltet (Lauf {model['alter_h']:.0f} h alt)")
         if model.get("incomplete"):
             blockers.append("ICON-Daten unvollständig")
-        # Korrektur aus den Referenzplaetzen (erste Stunden)
-        angepasst = False
-        a = anteil[lead] if lead < len(anteil) else 0.0
-        if a and bias["basis_ft"] and bd is not None:
-            bd, angepasst = bd.shift(a * bias["basis_ft"]), True
-        if a and bias["sicht_km"] and vd is not None:
-            vd, angepasst = vd.shift(a * bias["sicht_km"]), True
         # Meldung am Platz geht vor (jetzt und naechste Stunde)
         if own is not None and lead < len(gewicht):
             bd = _vorrang(bd, own_base, gewicht[lead], kl["basis_ft"])
             vd = _vorrang(vd, own_vis, gewicht[lead], kl["sicht_km"])
-            angepasst = angepasst and gewicht[lead] < 1
         # Deckel aus Belegen am Platz
         cb = cv = None
         if lead <= nc["max_stunden"]:
@@ -388,7 +365,7 @@ def build(ctx):
             # Beobachtung am Platz nur in der laufenden und naechsten Stunde; das Ensemble zaehlt erst ab morgen (heute nur Hinweis)
             wind = {"w": om.get("wind_speed_10m"), "g": om.get("wind_gusts_10m"), "d": om.get("wind_direction_10m"), "ens": (ctx.get("ens") or {}).get(k),
                     "obs": [own] if own is not None and lead <= 1 else None, "zaehlt": day > now.astimezone(BERLIN).date()}
-        nds = niederschlag_stunde(ctx.get("om") or {}, t)
+        nds = niederschlag_stunde(cfg, ctx.get("om") or {}, t)
         if lead <= 1 and ev["vis_gate"] and rt.nebel_code(cfg, nds) is not None:     # jetzt belegt gute Sicht schlaegt den Modell-Nebel
             del nds["wc"]
         if lead == 0 and own is not None and own.get("wx") and ml.TS_FZ_RE.search(own["wx"]):
@@ -414,6 +391,8 @@ def build(ctx):
              "belegt_ok": lead <= 1 and own is not None and not ev["widerspruch"], "quelle_base": qb, "quelle_vis": qv,
              "os": obs_level, "og": ev["vis_gate"] and ev["base_gate"]}
         out = rt.rate_hour(cfg, h)
+        if om:                                         # dieselben Modellwerte, die die Stufe bestimmen: die Anzeige liest sie aus der Stundenzeile
+            out["met"] = stundenwerte(om)
         zusatz = hinweise.stunde(cfg, om)
         if zusatz:
             out["hinweise"] = zusatz
@@ -423,8 +402,6 @@ def build(ctx):
         deckel_v = [x for x in (cv, own_vis if own is not None and lead < len(gewicht) else None) if x is not None]
         out["deckel_basis_ft"] = int(round(min(deckel_b))) if deckel_b else None
         out["deckel_sicht_km"] = round(min(deckel_v), 1) if deckel_v else None
-        if angepasst:
-            out["angepasst"] = True
         out["_t"] = t
         hours.append(out)
 
@@ -435,9 +412,6 @@ def build(ctx):
     pos, neg = [], []
     if own is not None:
         pos.append(f"METAR am Platz ({icao}) hat Vorrang für jetzt und die nächste Stunde")
-    if jetzt.get("angepasst"):
-        teile = ([f"Basis {bias['basis_ft']:+d} ft"] if bias["basis_ft"] else []) + ([f"Sicht {bias['sicht_km']:+.1f} km"] if bias["sicht_km"] else [])
-        pos.append("Modell an Umland-Beobachtung angepasst (" + ", ".join(teile) + ")")
     for f in ev["fuer"]:
         pos.append(f["text"])
     for a_ in ev["gegen"]:
@@ -465,7 +439,7 @@ def build(ctx):
     jetzt.pop("e", None)
     return {"klima": fwconfig.klima(cfg["platz"]["icao"]), "stunden": hours, "rwy": rt.runways(cfg), "jetzt": jetzt, "tage": wins, "vergleich": vergleich, "bcmt_ecet": bw,
             "ensemble": {"ok": bool(ctx.get("ens"))}, "obs_stufe": obs_level, "aufloesung": {"punkte": pts, "schnell": fast, "gruende": why_diss},
-            "umland_hinweis": hinweis, "umland_korrektur": bias,
+            "umland_hinweis": hinweis,
             "deckel": {"basis_ft": None if own_base is None or own_base >= NONE_FT else round(own_base), "sicht_km": None if own_vis is None else round(own_vis, 1),
                        "basis_aufgehoben": ev["base_gate"], "sicht_aufgehoben": ev["vis_gate"], "angehoben": False}}
 
@@ -479,16 +453,36 @@ def _night(t, win):
     return night_state(t, None, win)
 
 
-def niederschlag_stunde(om, t):
-    """Niederschlag, Wettercode und CAPE der Stunde ab t. Open-Meteo gibt Menge und Wahrscheinlichkeit fuer die vorangegangene Stunde an,
-    Wettercode und CAPE als Augenblickswert: es zaehlt der unguenstigere Wert von Stundenanfang und Stundenende."""
+def stundenwerte(om):
+    """Wind (kt), Richtung, Temperatur, Taupunkt, Luftdruck (MSL) und 0°-Grenze (ft MSL, auf 100) einer Modellstunde."""
+    r = lambda k, n=1: None if om.get(k) is None else round(om[k], n)
+    fz = om.get("freezing_level_height")
+    return {"w": r("wind_speed_10m"), "g": r("wind_gusts_10m"), "d": r("wind_direction_10m", 0), "t": r("temperature_2m"), "td": r("dew_point_2m"),
+            "p": r("pressure_msl"), "fz": None if fz is None else int(round(fz * 3.28084 / 100.0) * 100)}
+
+
+def niederschlag_stunde(cfg, om, t):
+    """Niederschlag, Wettercode, CAPE und Niederschlagsart der Stunde ab t. Open-Meteo gibt Menge und Wahrscheinlichkeit fuer die
+    vorangegangene Stunde an, Wettercode und CAPE als Augenblickswert: es zaehlt der unguenstigere Wert von Stundenanfang und
+    Stundenende; beim Wettercode Gewitter vor gefrierend vor Schnee vor dem Rest."""
     werte = [om.get(iso(t)) or {}, om.get(iso(t + timedelta(hours=1))) or {}]
     out = {}
     for name, key in (("pp", "precipitation_probability"), ("mm", "precipitation"), ("wc", "weather_code"), ("cape", "cape")):
         v = [x[key] for x in werte if x.get(key) is not None]
         if v:
-            gewitter = [c for c in v if 95 <= c <= 99] if name == "wc" else []
-            out[name] = max(gewitter or v)
+            if name == "wc":
+                n = cfg["platzrunde"]["niederschlag"]
+                for gruppe in (range(95, 100), n["gefrierend_wettercodes"], n["schnee_wettercodes"] + n["schneeregen_wettercodes"]):
+                    vor = [c for c in v if c in gruppe]
+                    if vor:
+                        v = vor
+                        break
+            out[name] = max(v)
+    temp = [x["temperature_2m"] for x in werte if x.get("temperature_2m") is not None]
+    schnee = [x["snowfall"] for x in werte if x.get("snowfall") is not None]
+    art = rt.niederschlag_art(cfg, out.get("wc"), min(temp) if temp else None, out.get("mm"), max(schnee) if schnee else None)
+    if art:
+        out["art"] = art
     return out
 
 

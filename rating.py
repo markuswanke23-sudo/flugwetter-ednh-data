@@ -264,12 +264,33 @@ def wind_probs(cfg, w, g, dirdeg, ens=None, obs=None, ens_zaehlt=True):
 
 
 # ------------------------------------------------------------------ Niederschlag und Gewitter
+GEFRIEREND = ("gefrierender Niesel", "gefrierender Regen")
+SCHNEE = ("Schneefall", "Schneeregen")
+
+
+def niederschlag_art(cfg, wc, temp, mm, schnee_cm):
+    """Art des Niederschlags aus Wettercode, sonst (bei Temperatur bis art_temp_bis_c) aus dem Schneefall des Modells; None = Regen."""
+    n = cfg["platzrunde"]["niederschlag"]
+    if wc in n["gefrierend_wettercodes"]:
+        return GEFRIEREND[0] if wc < 60 else GEFRIEREND[1]
+    if wc in n["schneeregen_wettercodes"]:
+        return "Schneeregen"
+    if wc in n["schnee_wettercodes"]:
+        return "Schneefall"
+    if temp is not None and temp <= n["art_temp_bis_c"] and mm and schnee_cm:
+        return "Schneefall" if schnee_cm / 0.7 >= 0.8 * mm else "Schneeregen"      # 0,7 cm Schnee = 1 mm Wasser (Open-Meteo)
+    return None
+
+
 def niederschlag(cfg, r):
     """Modellgroessen einer Stunde -> (stufe 0/1/2, [Begruendungen der hoechsten Stufe]).
-    r = {"pp": Wahrscheinlichkeit %, "mm": Menge mm/h, "wc": Wettercode (WMO), "cape": J/kg, "ts": METAR-Wettergruppe mit TS/FZ}.
+    r = {"pp": Wahrscheinlichkeit %, "mm": Menge mm/h (Wasser), "wc": Wettercode (WMO), "cape": J/kg, "ts": METAR-Wettergruppe mit TS/FZ,
+         "art": Niederschlagsart (niederschlag_art), None = Regen}.
     Fehlende Werte bleiben unbewertet."""
     n = cfg["platzrunde"]["niederschlag"]
     pp, mm, wc, cape, ts = (r or {}).get("pp"), (r or {}).get("mm"), (r or {}).get("wc"), (r or {}).get("cape"), (r or {}).get("ts")
+    art = (r or {}).get("art")
+    name = art[0].upper() + art[1:] if art else "Niederschlag"
     g = []
     if ts:
         g.append((2, "gewitter", f"Gewitter/gefrierender Niederschlag (METAR {ts})"))
@@ -277,10 +298,15 @@ def niederschlag(cfg, r):
         g.append((2, "gewitter", f"Gewitter in der Vorhersage (Wettercode {int(wc)})"))
     elif cape is not None and pp is not None and cape >= n["gewitter_cape_ab_jkg"] and pp >= n["gewitter_cape_ab_pct"]:
         g.append((2, "gewitter", f"Gewittergefahr (CAPE {int(round(cape))} J/kg, Niederschlag {int(round(pp))} %)"))
-    if mm is not None and mm >= n["rot_ab_mm_h"]:
-        g.append((2, "regen", f"Niederschlag {mm:.1f} mm/h".replace(".", ",")))
+    schnee_rot = art in SCHNEE and mm is not None and mm >= n["schnee_rot_ab_mm_h"]
+    if art in GEFRIEREND:
+        g.append((2, "gefrierend", name))
+    elif art in SCHNEE:
+        g.append((2, "schnee", f"{name} {mm:.1f} mm/h".replace(".", ",")) if schnee_rot else (1, "schnee", name))
+    if mm is not None and mm >= n["rot_ab_mm_h"] and not schnee_rot:
+        g.append((2, "regen", f"{name} {mm:.1f} mm/h".replace(".", ",")))
     if pp is not None and pp > n["gut_bis_pct"]:
-        g.append((2 if pp > n["eingeschraenkt_bis_pct"] else 1, "regen", f"Niederschlag {int(round(pp))} %"))
+        g.append((2 if pp > n["eingeschraenkt_bis_pct"] else 1, "regen", f"{name} {int(round(pp))} %"))
     stufe = max((x[0] for x in g), default=0)
     return stufe, [{"art": a, "stufe": s, "text": t} for s, a, t in g if s == stufe]
 
@@ -342,7 +368,8 @@ def niederschlag_faktor(cfg, r, gruende):
     ab der Gut-Grenze der Niederschlagswahrscheinlichkeit stetig 1 - pop_abzug_faktor * PoP (keine Sprunggrenze)."""
     n = cfg["platzrunde"]["niederschlag"]
     pp, mm = (r or {}).get("pp"), (r or {}).get("mm")
-    if any(g["art"] == "gewitter" for g in gruende) or (mm is not None and mm >= n["rot_ab_mm_h"]):
+    hart = any(g["art"] in ("gewitter", "gefrierend") or (g["art"] == "schnee" and g["stufe"] == 2) for g in gruende)
+    if hart or (mm is not None and mm >= n["rot_ab_mm_h"]):
         return 0.0
     return 1.0 - n["pop_abzug_faktor"] * pp / 100.0 if pp is not None and pp > n["gut_bis_pct"] else 1.0
 
@@ -351,13 +378,15 @@ def niederschlag_faktor(cfg, r, gruende):
 def zeitversatz(cfg, stunden):
     """Ab dem Folgetag kann eine schlechte Phase frueher oder spaeter kommen: Stunden neben einer schlechteren Stufe bekommen einen
     gewichteten Randabzug auf die Chancen (p' = p - g * max(0, p - p_nachbar), der groesste zaehlt). Stufen bleiben unveraendert.
+    Haben Stunde und Nachbar beide einen Niederschlagsabzug (dieselbe Front), zaehlt bei p_nicht_rot der groessere der beiden Abzuege,
+    nicht beide nacheinander.
     stunden: Ausgaben von rate_hour, nach Zeit; Tage zaehlen ab der ersten Stunde. Gespiegelt in regeln.js."""
     z = cfg["stufen"].get("zeitversatz")
     if not z or not stunden:
         return stunden
     tag = lambda s: parse_iso(s).astimezone(BERLIN).date()
     erster = tag(stunden[0]["t"])
-    roh = {parse_iso(h["t"]): (h["level"], h.get("p_gruen"), h.get("p_nicht_rot"), h.get("oe")) for h in stunden}
+    roh = {parse_iso(h["t"]): (h["level"], h.get("p_gruen"), h.get("p_nicht_rot"), h.get("oe"), h.get("nds_f", 1) < 1) for h in stunden}
     for h in stunden:
         d = (tag(h["t"]) - erster).days
         if d < z["ab_tag"] or h["level"] >= 3:
@@ -373,7 +402,10 @@ def zeitversatz(cfg, stunden):
             for k, n in nachbarn:
                 werte = (n[3] if oe and n[3] else n[:3])
                 if stufe < werte[0] < 3 and werte[pos] is not None:
-                    abzug = max(abzug, z["gewicht"][k - 1] * max(0.0, wert - werte[pos]))
+                    f = h.get("nds_f", 1)
+                    basis = min(1.0, wert / f) if pos == 2 and 0 < f < 1 and n[4] else wert      # ohne eigenen Niederschlagsabzug
+                    ziel = basis - z["gewicht"][k - 1] * max(0.0, basis - werte[pos])
+                    abzug = max(abzug, wert - ziel)
             return round(wert - abzug, 2) if abzug else wert
 
         h["p_gruen"] = neu(h["level"], h.get("p_gruen"), 1, False)
@@ -384,7 +416,7 @@ def zeitversatz(cfg, stunden):
 
 
 # ------------------------------------------------------------------ Stundenbewertung
-ART_RANG = {a: i for i, a in enumerate(("nacht", "gewitter", "basis", "sicht", "wind", "regen", "ens", "konflikt", "quelle", "daten", "unsicher"))}
+ART_RANG = {a: i for i, a in enumerate(("nacht", "gewitter", "gefrierend", "schnee", "basis", "sicht", "wind", "regen", "ens", "konflikt", "quelle", "daten", "unsicher"))}
 
 
 def _sicherheit(p_claim, lead, cfg, belegt_ok):
@@ -458,7 +490,8 @@ def bewerten(cfg, e, wind_fertig=None):
     stufe_wind = wind[2] if wind else None
     info = wind[5] if wind and len(wind) > 5 else None
     stufe_nds, gruende_nds = niederschlag(cfg, e.get("r"))
-    p_green, p_nr = p_green * (stufe_nds == 0), p_nr * niederschlag_faktor(cfg, e.get("r"), gruende_nds)
+    f_nds = niederschlag_faktor(cfg, e.get("r"), gruende_nds)
+    p_green, p_nr = p_green * (stufe_nds == 0), p_nr * f_nds
     code = nebel_code(cfg, e.get("r"))
     nebel = e["f"] if "f" in e else 2 if code is not None else 0      # Klasse aus dem Punktescore, sonst allein der Wettercode
     if nebel == 2:                                         # hohes Nebelrisiko: Sicht unter jedem Minimum, Rest-Unsicherheit bleibt
@@ -600,6 +633,8 @@ def bewerten(cfg, e, wind_fertig=None):
         out["niederschlag_pct"] = int(round(r["pp"]))
     if r.get("mm"):
         out["niederschlag_mm"] = round(r["mm"], 1)
+    if f_nds < 1:
+        out["nds_f"] = round(f_nds, 3)                     # Niederschlagsfaktor in p_nicht_rot (Zeitversatz, Fensterchance)
     return out
 
 

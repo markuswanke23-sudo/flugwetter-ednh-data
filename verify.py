@@ -10,6 +10,7 @@ Zusatz: ICON-D2 gegen ICON-EU (Open-Meteo) je Variable; Bericht nach 7 Tagen.
 """
 import json
 import os
+import re
 import statistics
 from datetime import timedelta
 
@@ -37,6 +38,9 @@ def _save(p, obj):
     os.replace(tmp, p)
 
 
+SICHT_DECKEL = 9.95          # ab 10 km melden METAR und Modell nur "10 oder mehr"
+
+
 def cv_level(vis, base, cfg):
     return ml.level_of(vis, base if base is None or base < 5000 else None, cfg)
 
@@ -56,9 +60,17 @@ def observe(obs, agg, cfg, now):
     return {"vis": None if ob_vis is None else round(ob_vis, 2), "base": None if ob_base is None else round(ob_base),
             "base_schicht": round(ml.worst2(schichten)) if schichten else None,
             "cv": cv_level(ob_vis, ob_base, cfg), "fog": bool(agg.get("fog")), "umg": learn.umgebung_zustand(agg, cfg),
-            "n": len(use), "spread": round(statistics.mean(spreads), 1) if spreads else None,
+            "n": len(use), "ids": sorted(o["ic"] for o in use), "spread": round(statistics.mean(spreads), 1) if spreads else None,
             "wind": round(statistics.mean(winds), 1) if winds else None,
             "vis_med": None if agg.get("vis_median") is None else round(agg["vis_median"], 2)}
+
+
+# Niederschlag an der Station selbst (RA, DZ, SN, SH ...); "VC.." (Umgebung) und "RE.." (vorher) zaehlen nicht
+NIEDERSCHLAG_RE = re.compile(r"^[-+]?(?:FZ|SH|TS)?(?:RA|DZ|SN|SG|PL|GS|GR)")
+
+
+def regnet(wx):
+    return any(NIEDERSCHLAG_RE.match(t) for t in str(wx or "").split())
 
 
 def referenz(obs, cfg):
@@ -74,7 +86,8 @@ def referenz(obs, cfg):
     return {"t": iso(max(o["t"] for o in use)), "vis_km": round(ml.worst2(vs), 2) if vs else None,
             "basis_ft": round(ml.worst2(bs)) if bs else None, "wdir": min(dirs, key=lambda o: o["km"])["wdir"] if dirs else None,
             "wspd_kt": round(statistics.mean(winds), 1) if winds else None, "boe_kt": max(boeen) if boeen else None,
-            "quelle": sorted(o["ic"] for o in use)}
+            "quelle": sorted(o["ic"] for o in use),
+            "n_wx": len(use), "n_regen": sum(1 for o in use if regnet(o.get("wx")))}
 
 
 def forecasts_for(T, flog, cfg):
@@ -262,18 +275,20 @@ def run(out_dir, cfg, obs, flog, now, bew, agg=None, feedback=None, cmp_now=None
         if not s.get("obs") or Ts < iso(now - timedelta(days=30)):
             continue
         fb_ = [min(x[3], 5000) for x in s["f"].values() if x[3] is not None and x[3] < NONE_FT]      # nur Vorhersagen mit Schicht
-        fv_ = [min(x[4], 10.0) for x in s["f"].values() if x[4] is not None]
+        fv_ = [x[4] for x in s["f"].values() if x[4] is not None and x[4] < SICHT_DECKEL]      # am Deckel: kein Vergleichswert
         e = {}
         if fb_ and s["obs"].get("base_schicht") is not None:
             e["basis_err"] = round(statistics.mean(fb_) - s["obs"]["base_schicht"])
-        if fv_ and s["obs"].get("vis") is not None:
-            e["sicht_err"] = round(statistics.mean(fv_) - min(s["obs"]["vis"], 10.0), 2)
+        if fv_ and s["obs"].get("vis") is not None and s["obs"]["vis"] < SICHT_DECKEL:
+            e["sicht_err"] = round(statistics.mean(fv_) - s["obs"]["vis"], 2)
         if e:
+            e["ids"] = s["obs"].get("ids") or []
             samples[Ts] = e
     rec = [x for k, x in samples.items() if k >= iso(now - timedelta(hours=24))]
     be = [x["basis_err"] for x in rec if "basis_err" in x]
     se = [x["sicht_err"] for x in rec if "sicht_err" in x]
-    d24 = {"n_basis": len(be), "n_sicht": len(se),
+    d24 = {"n_basis": len(be), "n_sicht": len(se), "min_n": cfg["verifikation"].get("min_vergleichswerte", 6),
+           "stationen": sorted({i for x in rec for i in x.get("ids", [])}),
            "basis_bias_ft": round(statistics.mean(be)) if be else None, "basis_mae_ft": round(statistics.mean(abs(x) for x in be)) if be else None,
            "sicht_bias_km": round(statistics.mean(se), 1) if se else None, "sicht_median_km": round(statistics.median(se), 1) if se else None,
            "sicht_mae_km": round(statistics.mean(abs(x) for x in se), 1) if se else None}
@@ -283,6 +298,6 @@ def run(out_dir, cfg, obs, flog, now, bew, agg=None, feedback=None, cmp_now=None
     except Exception as e:  # noqa: BLE001
         mv = {"fehler": repr(e)[:120]}
     out = {"stand": iso(now), "kennzahlen": kz, "modellvergleich": mv, "24h": d24, "stunden": stunden,
-           "hinweis": "Fehler = Prognose - Beobachtung der Umgebung (+ = zu optimistisch); Basis ft ueber Platz (nur wenn Prognose und Messung eine Schicht haben, bei 5000 gekappt), Sicht km (bei 10 gekappt)"}
+           "hinweis": "Fehler = Prognose - Beobachtung der Umgebung (+ = zu optimistisch); Basis ft ueber Platz (nur wenn Prognose und Messung eine Schicht haben, bei 5000 gekappt), Sicht km (nur wenn Prognose und Messung unter 10 km liegen)"}
     _save(p, out)
     return out

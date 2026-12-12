@@ -65,6 +65,8 @@ def stunde(r, i, rwy):
         nds["cape"] = r.choice([0, 100, 499.5, 500, 1200])
     if r.random() < 0.03:
         nds["ts"] = "+TSRA"
+    if r.random() < 0.25:
+        nds["art"] = r.choice(["Schneefall", "Schneeregen", "gefrierender Regen", "gefrierender Niesel"])
     return {"t": START + timedelta(hours=i), "lead": lead, "base": dist(r, CFG["klassen"]["basis_ft"], 7000), "vis": dist(r, CFG["klassen"]["sicht_km"], 14),
             "wind_in": wind, "nds": nds, "night": r.choice(["tag"] * 10 + ["teil", "dunkel"]),
             "konflikt": ["Quellen uneinig"] if r.random() < 0.05 else [], "blocker": ["TAF sagt Nebel"] if r.random() < 0.05 else [],

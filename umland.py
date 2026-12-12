@@ -1,21 +1,14 @@
-"""Referenzplaetze (METAR in der Umgebung): sie aendern die Stufe des Platzes nicht.
+"""Referenzplaetze (METAR in der Umgebung). Sie veraendern keinen Wert am Platz: keine Korrektur, keine Deckel, keine Stufe, keine Chance.
 
-Zwei Verwendungen, beide nur aus der Platzkonfiguration (Koordinate, Hoehe, Referenzplaetze):
- * Hinweis "Umland meldet schlechter", wenn mehrere Referenzplaetze im Luv- oder Nachbarsektor deutlich schlechter melden als das Modell
-   am Platz zeigt; steht der Platz im Luv, mit grober Ankunftszeit (Entfernung / Windgeschwindigkeit).
- * Korrektur des Modells fuer die ersten Stunden (0-3 h) um die mittlere Abweichung Beobachtung - Modell an den Referenzplaetzen,
-   nur wenn genug Plaetze in dieselbe Richtung abweichen, und begrenzt.
+Einzige Verwendung: der Hinweis "Umland meldet schlechter", wenn mehrere Referenzplaetze im Luv- oder Nachbarsektor deutlich schlechter
+melden als das Modell am Platz zeigt; steht der Platz im Luv, mit grober Ankunftszeit (Entfernung / Windgeschwindigkeit).
 """
 import metarlib as ml
-from fwconfig import NONE_FT
 from fwutil import haversine_km, peilung
 
-KAPPE_FT, KAPPE_KM = 5000, 10.0
 
-
-def referenzen(cfg, obs, modell):
-    """Referenzplaetze mit frischer Meldung. obs = latest_per_station() fuer diesen Platz; modell = {icao: {"basis": ft|None, "sicht": km|None}}
-    (Modellwerte der laufenden Stunde am Referenzplatz, Basis ueber dessen Platzhoehe)."""
+def referenzen(cfg, obs):
+    """Referenzplaetze mit frischer Meldung. obs = latest_per_station() fuer diesen Platz."""
     platz = cfg["platz"]
     wunsch = platz.get("referenz")
     meta = ml.station_meta(cfg)
@@ -24,9 +17,8 @@ def referenzen(cfg, obs, modell):
         if o["ic"] == platz["icao"] or (o["ic"] not in wunsch if wunsch else not o["in_filter"]):
             continue
         s = meta[o["ic"]]
-        m = (modell or {}).get(o["ic"]) or {}
         out.append({"ic": o["ic"], "name": o["name"], "km": o["km"], "peilung": peilung(platz["lat"], platz["lon"], s["lat"], s["lon"]),
-                    "basis": o["base_agl"], "sicht": o["vis"], "dunst": o["fog"], "modell_basis": m.get("basis"), "modell_sicht": m.get("sicht")})
+                    "basis": o["base_agl"], "sicht": o["vis"], "dunst": o["fog"]})
     return out
 
 
@@ -67,30 +59,3 @@ def hinweis(cfg, refs, stufe_platz, wdir, wspd):
         else:
             teile.append(r["name"])
     return {"text": "Umland meldet schlechter: " + ", ".join(teile), "plaetze": [r["ic"] for r in schlecht]}
-
-
-def _richtung(diffs, schwelle, n_min, grenze):
-    """mittlere Abweichung der Mehrheitsrichtung, begrenzt; None, wenn nicht genug Plaetze in dieselbe Richtung abweichen"""
-    hoch, tief = [d for d in diffs if d >= schwelle], [d for d in diffs if d <= -schwelle]
-    seite = hoch if len(hoch) > len(tief) else tief if len(tief) > len(hoch) else []
-    if len(seite) < n_min:
-        return None
-    return max(-grenze, min(grenze, sum(seite) / len(seite)))
-
-
-def korrektur(cfg, refs):
-    """-> {"basis_ft", "sicht_km"} (Beobachtung - Modell; None = keine Korrektur). Keine Wolke zaehlt als KAPPE_FT."""
-    u = cfg["umland"]
-    b = [min(r["basis"], KAPPE_FT) - min(r["modell_basis"], KAPPE_FT) for r in refs if r["basis"] is not None and r["modell_basis"] is not None]
-    v = [min(r["sicht"], KAPPE_KM) - min(r["modell_sicht"], KAPPE_KM) for r in refs if r["sicht"] is not None and r["modell_sicht"] is not None]
-    basis = _richtung(b, u["bias_min_ft"], u["bias_min_plaetze"], u["bias_max_ft"])
-    sicht = _richtung(v, u["bias_min_km"], u["bias_min_plaetze"], u["bias_max_km"])
-    return {"basis_ft": None if basis is None else int(round(basis / 100.0)) * 100, "sicht_km": None if sicht is None else round(sicht, 1)}
-
-
-def modellwerte(samples, vis_dist):
-    """Modellwerte einer Stunde an einem Referenzplatz: Basis = unteres Quartil der Gitterpunkte, Sicht = Median der Verteilung."""
-    vals = sorted(v for v in samples or [] if v is not None)
-    basis = vals[len(vals) // 4] if vals else None
-    sicht = None if vis_dist is None else vis_dist.quantile(0.5)
-    return {"basis": None if basis is None else min(basis, NONE_FT), "sicht": sicht}
