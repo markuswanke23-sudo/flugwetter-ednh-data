@@ -86,6 +86,8 @@
     "sicht_anstieg_aufloesung_km_pro_h": 2.0,
     "max_stunden": 12,
     "deckel_nah_km": 40,
+    "_deckel_plaetze": "Nur diese Nachbarn duerfen die Bewertung des Platzes herunterziehen (Memmingen liegt im Illertal, dort ist es meist schlechter).",
+    "deckel_plaetze": { "EDNH": ["ETSL", "ETHA"] },
     "anheben_erlaubt_ab_uebereinstimmung": 2,
     "glaettung": "min_nachbar"
   },

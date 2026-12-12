@@ -7,6 +7,7 @@ import rating as rt
 from fwutil import floor_hour, iso
 
 CFG = fwconfig.load()
+CFG["nowcast"].pop("deckel_plaetze", None)     # die Szenarien pruefen die allgemeine Nachbarregel; die Ortsregel fuer EDNH hat eigene Tests
 CAL_EDGES = [1.0, 2.0, 5.0, 8.0, 9.95]
 NOW = datetime(2026, 12, 8, 8, 16, tzinfo=timezone.utc)
 

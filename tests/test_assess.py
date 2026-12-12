@@ -300,3 +300,17 @@ def test_deckel_einzelner_ferner_platz_zieht_nicht_allein_herunter():
     assert d([(1000, nah, 1), (5000, fern, 1)], 40) == 1000                       # naher Platz: gilt allein
     assert d([(800, fern, 1)], 40) == 800 and d([], 40) is None                   # einzige Meldung zaehlt
     assert d([(1000, fern, 1), (5000, nah, 1)], None) == 1000
+
+
+def test_deckel_fuer_ednh_nur_aus_etsl_und_etha():
+    o = lambda ic, km, base, vis=10.0: {"ic": ic, "km": km, "base": base, "vis": vis, "gewicht": 1.0, "in_filter": True, "fog": False}
+    cfg = {**CFG, "platz": {"icao": "EDNH"}, "nowcast": {**CFG["nowcast"], "deckel_plaetze": {"EDNH": ["ETSL", "ETHA"]}}}
+    a = ml.aggregate([o("EDJA", 27, 600, 1.0), o("EDMA", 52, 800), o("ETSL", 28, None), o("ETHA", 28, None)], cfg)
+    assert a["base_cap"] is None and a["vis_cap"] == 10.0             # ETSL/ETHA ohne Wolken: Modell gilt
+    a = ml.aggregate([o("EDJA", 27, 5000), o("ETHA", 28, 900, 3.0)], cfg)
+    assert a["base_cap"] == 900 and a["vis_cap"] == 3.0
+
+
+def test_ortsregel_ednh_steht_in_der_konfiguration():
+    import fwconfig
+    assert fwconfig.load()["nowcast"]["deckel_plaetze"] == {"EDNH": ["ETSL", "ETHA"]}
