@@ -155,6 +155,61 @@ def test_checkpoint_setzt_nach_abbruch_fort(env):
     assert not os.path.exists(tmp / "model_partial.json")
 
 
+def test_frist_bricht_ab_sichert_und_setzt_fort(env, monkeypatch):
+    tmp, _, use = env
+    use(FakeDWD())
+    voll = old.compute_model(RUN)
+    fake = FakeDWD()
+    use(fake)
+    uhr = {"t": 0.0, "abrufe": 0}
+    echt = net.get
+
+    def langsam(url, *a, **k):              # jeder Feldabruf kostet eine "Sekunde"
+        if "/CLC/" in url and url.endswith(".grib2"):
+            uhr["t"] += 1
+        return echt(url, *a, **k)
+
+    monkeypatch.setattr(net, "get", langsam)
+    monkeypatch.setattr(im.time, "time", lambda: uhr["t"])
+    monkeypatch.setattr(im, "FRIST", 40.0)
+    with pytest.raises(im.Zeitbudget):
+        im.compute_model(RUN)
+    stand = json.loads((tmp / im.PARTIAL_FILE).read_text())["d2"]
+    assert stand["run"] == RUN and 0 < len(stand["clc"]) < 40 + 3 * im.THREADS
+    monkeypatch.setattr(im, "FRIST", None)
+    vorher = uhr["t"]
+    assert im.compute_model(RUN) == voll                  # Ergebnis wie ohne Unterbrechung
+    assert uhr["t"] - vorher > 0 and not (tmp / im.PARTIAL_FILE).exists()
+
+
+@pytest.mark.parametrize("mit_altem_lauf", [True, False])
+def test_zu_lange_rechnung_veroeffentlicht_mit_dem_frueheren_lauf(monkeypatch, tmp_path, mit_altem_lauf):
+    import dwd_icond2 as dd
+    alt = {"run": "alter-lauf", "bezug": "platz", "komplett": True, "model": [{"cells": [1] * 9, "ring": [1] * 4}]}
+    if mit_altem_lauf:
+        (tmp_path / "model_cache.json").write_text(json.dumps(alt))
+    monkeypatch.setattr(dd, "OUT", str(tmp_path))
+    monkeypatch.setattr(dd.im, "EXTRA", [])
+    monkeypatch.setattr(dd.im, "latest_run", lambda: "neuer-lauf")
+    fristen = []
+
+    def rechnen(run):
+        fristen.append(dd.im.FRIST)
+        raise dd.im.Zeitbudget("7 Felder geholt")
+
+    monkeypatch.setattr(dd.im, "compute_model", rechnen if mit_altem_lauf else lambda run: fristen.append(dd.im.FRIST) or [])
+    monkeypatch.setattr(dd.im, "is_complete", lambda m: False)
+    dd.net.FAILS.pop("icon-d2", None)
+    status = {}
+    cache = dd.load_model_d2(status)
+    assert dd.im.FRIST is None and "icon-d2" not in dd.net.FAILS
+    if mit_altem_lauf:
+        assert cache["run"] == "alter-lauf" and status["d2_vertagt"] == "neuer-lauf"
+        assert fristen == [dd.T_START + dd.CFG["modell"]["d2_laden_bis_min"] * 60]
+    else:
+        assert fristen == [None]                          # ohne frueheren Lauf keine Grenze
+
+
 def test_checkpoint_eines_anderen_modelllaufs_wird_ignoriert(env):
     tmp, sleeps, use = env
     fake = use(FakeDWD(kill_after=100))

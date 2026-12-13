@@ -8,6 +8,7 @@ Laufzeit (Ergebnis identisch zum frueheren Verfahren, siehe tests/test_iconmodel
 - Je Zeitschritt werden die Schichten von unten nach oben geladen; sobald alle Zellen eine Basis haben, werden hoehere Schichten nicht mehr geholt.
 - Nach dem Hauptdurchgang werden fehlende Felder gezielt nachgeladen (kurze Pause), nicht der ganze Lauf wiederholt.
 - Teil-Checkpoint (model_partial.json): bei Abbruch/Timeout setzt der naechste Lauf desselben Modelllaufs dort fort.
+- Zeitgrenze (FRIST): danach werden keine neuen Felder mehr geholt; der Lauf veroeffentlicht mit dem frueheren Modelllauf.
 """
 import json
 import os
@@ -40,6 +41,15 @@ RETRY_PAUSE_S = 5
 THREADS = 8
 GRID_VERSION = 1
 _sleep = time.sleep         # fuer Tests ersetzbar
+FRIST = None                # time.time(), bis zu dem neue Felder geholt werden; None = ohne Grenze
+
+
+class Zeitbudget(Exception):
+    """Die Frist ist abgelaufen, bevor der Modelllauf vollstaendig war; das Geholte liegt im Teil-Checkpoint."""
+
+
+def _abgelaufen():
+    return FRIST is not None and time.time() >= FRIST
 
 
 def configure(cfg, outdir=None, extra=()):
@@ -353,6 +363,8 @@ def _fetch_fields(kind, base, run, levels, steps, st):
         k = (l, s)
         if k in part.clc:
             return part.clc[k]
+        if _abgelaufen():
+            return None
         v = cells_at(f"CLC/lvt1/150/lv1/{l}/r/{run}/s/PT{s:03d}H00M.grib2", cells, base, n)
         tried.add(k)
         if v is not None:
@@ -372,6 +384,8 @@ def _fetch_fields(kind, base, run, levels, steps, st):
         part.save()
 
     def get_extra(p, s):
+        if _abgelaufen():
+            return
         v = cells_at(f"{p}/r/{run}/s/PT{s:03d}H00M.grib2", cells[:1], base, n)
         if v is not None:
             part.put_extra((p, s), v[0])
@@ -384,7 +398,7 @@ def _fetch_fields(kind, base, run, levels, steps, st):
         # gezielter Nachlade-Durchgang: nur Felder, die im Hauptdurchgang fehlten
         miss_clc = [k for k, v in clc.items() if v is None]
         miss_extra = [(p, s) for p in ("CLCL", "CLCT") for s in steps if (p, s) not in extra]
-        if miss_clc or miss_extra:
+        if (miss_clc or miss_extra) and not _abgelaufen():
             net.log(f"{kind}: {len(miss_clc) + len(miss_extra)} Felder fehlen - Nachladen nach {RETRY_PAUSE_S} s")
             _sleep(RETRY_PAUSE_S)
 
@@ -399,6 +413,8 @@ def _fetch_fields(kind, base, run, levels, steps, st):
     complete = all(v is not None for v in clc.values()) and all((p, s) in extra for p in ("CLCL", "CLCT") for s in steps)
     if complete:
         part.clear()
+    elif _abgelaufen():
+        raise Zeitbudget(f"{len(part.clc) + len(part.extra)} Felder geholt")
     return cells, st["hhl"], clc, extra
 
 

@@ -60,12 +60,22 @@ def jsave(name, obj):
 
 
 # ---------------------------------------------------------------- Modell (ICON-D2 und ICON-EU)
+def frist(cache, schluessel):
+    """Bis wann ein neuer Modelllauf geladen wird (Minuten nach Laufbeginn). Nur wenn ein frueherer, passender Lauf vorliegt:
+    sonst gaebe es nichts zu veroeffentlichen, dann ohne Grenze."""
+    m, grenze = cache.get("model"), CFG["modell"].get(schluessel)
+    if not grenze or not m or cache.get("bezug") != CFG["modell"].get("basis_bezug") or not im.has_points(m):
+        return None
+    return T_START + grenze * 60
+
+
 def load_model_d2(status):
     cache = jload("model_cache.json", {})
     try:
         run = im.latest_run()
         if cache.get("run") != run or cache.get("bezug") != CFG["modell"].get("basis_bezug") or (cache.get("model") and ("ring" not in cache["model"][0] or not im.has_points(cache["model"]))):
             log("ICON-D2-Lauf", run, "- rechne Modell (Kern + 10-km-Ring) ...")
+            im.FRIST = frist(cache, "d2_laden_bis_min") if cache.get("model") and "ring" in cache["model"][0] else None
             model = im.compute_model(run)
             if im.is_complete(model):
                 cache = {"run": run, "model": model, "komplett": True, "bezug": CFG["modell"].get("basis_bezug")}
@@ -77,9 +87,14 @@ def load_model_d2(status):
                     cache = {"run": run, "model": model, "komplett": False, "bezug": CFG["modell"].get("basis_bezug")}
         else:
             log("ICON-D2-Lauf unveraendert", run)
+    except im.Zeitbudget as e:
+        log("ICON-D2-Lauf", run, f"noch nicht vollstaendig ({e}): weiter mit Lauf {cache.get('run')}, der naechste Lauf setzt dort fort")
+        status["d2_vertagt"] = run
     except Exception as e:  # noqa: BLE001
         log("ICON-D2-Abruf fehlgeschlagen, nutze Cache:", e)
         net.FAILS["icon-d2"] = repr(e)
+    finally:
+        im.FRIST = None
     return cache
 
 
@@ -120,6 +135,7 @@ def load_model_eu(status=None, t_start=None):
                 status["eu_uebersprungen"] = run
         elif cache.get("run") != run or cache.get("bezug") != CFG["modell"].get("basis_bezug") or not im.has_points(cache.get("model")):
             log("neuer ICON-EU-Lauf", run, "- rechne ...")
+            im.FRIST = frist(cache, "eu_laden_bis_min")
             model = im.compute_model_eu(run)
             if im.is_complete(model):
                 cache = {"run": run, "model": model, "bezug": CFG["modell"].get("basis_bezug")}
@@ -128,9 +144,15 @@ def load_model_eu(status=None, t_start=None):
                 log("ICON-EU unvollstaendig - nicht gecacht")
                 if not cache.get("model"):
                     cache = {"run": run, "model": model}
+    except im.Zeitbudget as e:
+        log("ICON-EU-Lauf", run, f"noch nicht vollstaendig ({e}): weiter mit Lauf {cache.get('run')}, der naechste Lauf setzt dort fort")
+        if status is not None:
+            status["eu_vertagt"] = run
     except Exception as e:  # noqa: BLE001
         log("ICON-EU fehlgeschlagen, nutze Cache:", e)
         net.FAILS["icon-eu"] = repr(e)
+    finally:
+        im.FRIST = None
     return cache
 
 
