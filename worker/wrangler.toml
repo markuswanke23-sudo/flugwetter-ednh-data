@@ -17,5 +17,9 @@ REF = "main"
 # 5: Ein vom Worker um :22 gestarteter ~21-min-Lauf ist um :43 fertig; beim Slot :52 sind die Daten erst ~9 min alt und muessen trotzdem neu geholt werden (bei 10 waere der Slot uebersprungen).
 MIN_AGE_MIN = "5"
 
-# Secrets (nie ins Repo):  npx wrangler secret put GITHUB_TOKEN
+# Logs im Dashboard aufbewahren (sonst sind sie nur live mit "wrangler tail" sichtbar)
+[observability]
+enabled = true
+
+# Secrets (nie ins Repo):  npx wrangler secret put GITHUB_TOKEN   (oder GH_APP_*: docs/token.md)
 # Optional:               npx wrangler secret put ERROR_WEBHOOK_URL   (Fehlermeldung bei 401/Dispatch-Fehler, JSON {text, content})

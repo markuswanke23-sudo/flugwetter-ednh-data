@@ -81,9 +81,9 @@ def test_workflow_stagt_nur_daten_und_hat_keine_tests_im_datenlauf():
     assert "actions/cache/restore@v4" in y and "actions/cache/save@v4" in y
 
 
-def test_workflow_healthcheck_ping_am_ende():
+def test_workflow_veroeffentlicht_bei_cloudflare_und_hat_nur_einen_alarmweg():
     y = _workflow()
-    assert "secrets.HC_PING_URL" in y
-    assert 'curl -fsS -m 10 --retry 3 "$HC_PING_URL"' in y and 'curl -fsS -m 10 --retry 3 "$HC_PING_URL/fail"' in y
-    assert y.index("Healthcheck Erfolg") > y.index("Fehlschlag melden")      # Ping erst nach allen Pruefschritten
-    assert "if: success()" in y and "if: failure()" in y
+    assert "secrets.DATEN_TOKEN" in y and "run: python veroeffentlichen.py ." in y
+    # nach der Pruefung, aber vor dem Git-Commit: ein Fehler bei GitHub haelt die Auslieferung nicht auf
+    assert y.index("Ausgabe pruefen") < y.index("Bei Cloudflare veroeffentlichen") < y.index("Daten committen")
+    assert "HC_PING_URL" not in y                    # Alarm bei Datenstillstand kommt nur noch aus dem Daten-Worker

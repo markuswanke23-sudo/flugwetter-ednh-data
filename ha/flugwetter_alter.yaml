@@ -12,7 +12,7 @@
 # Die Schwellen (95/180) kommen aus flugwetter_config.json -> icond2.json (bewertung.schwellen.betrieb); fehlen sie (alte Datei), gelten 95/180.
 
 rest:
-  - resource_template: "https://raw.githubusercontent.com/markuswanke23-sudo/flugwetter-ednh-data/main/icond2.json?t={{ now().timestamp() | int }}"
+  - resource_template: "https://flugwetter-ednh-daten.markus-wanke23.workers.dev/icond2.json?t={{ now().timestamp() | int }}"
     scan_interval: 300
     timeout: 30
     sensor:

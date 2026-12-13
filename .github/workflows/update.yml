@@ -73,6 +73,16 @@ jobs:
         # Nur gueltige Datendateien kommen in .stage_list (siehe validate_output.py: JSON lesbar, generated_at + bewertung vorhanden).
         run: python validate_output.py . --list .stage_list
         continue-on-error: true
+      # Auslieferung ueber Cloudflare (worker/daten), bewusst VOR dem Git-Commit: ein Fehler bei GitHub haelt die Karte nicht auf.
+      # Nur ein neuerer Stand wird angenommen (nach einem Abbruch der Berechnung passiert also nichts).
+      - name: Bei Cloudflare veroeffentlichen
+        if: always() && steps.validate.outcome == 'success'
+        env:
+          DATEN_URL: https://flugwetter-ednh-daten.markus-wanke23.workers.dev
+          DATEN_TOKEN: ${{ secrets.DATEN_TOKEN }}
+        run: python veroeffentlichen.py .
+        continue-on-error: true
+        timeout-minutes: 5
       - name: Daten committen
         if: always() && (steps.calc.outcome == 'success' || steps.calc.outcome == 'failure')
         # Es werden nur die Daten-JSONs aus .stage_list gestaged, nie Code (kein git add -A) und keine Webcam-Bilder (oeffentliches Repo).
@@ -104,19 +114,5 @@ jobs:
         run: |
           echo "::error::Berechnung oder Ausgabepruefung fehlgeschlagen (siehe Schritte 'Daten berechnen' / 'Ausgabe pruefen')"
           exit 1
-      # Externe Ueberwachung (healthchecks.io o. ae.): Secret HC_PING_URL im Repo anlegen (Settings -> Secrets and variables -> Actions).
-      # Ohne Secret passiert nichts. Bleibt der Erfolgs-Ping aus (Lauf faellt aus, Cron und Worker tot), schlaegt der Dienst nach seiner Frist Alarm.
-      - name: Healthcheck Erfolg
-        if: success()
-        env:
-          HC_PING_URL: ${{ secrets.HC_PING_URL }}
-        run: |
-          [ -n "$HC_PING_URL" ] || { echo "HC_PING_URL nicht gesetzt - kein Ping"; exit 0; }
-          curl -fsS -m 10 --retry 3 "$HC_PING_URL" || echo "::warning::Healthcheck-Ping fehlgeschlagen"
-      - name: Healthcheck Fehler
-        if: failure()
-        env:
-          HC_PING_URL: ${{ secrets.HC_PING_URL }}
-        run: |
-          [ -n "$HC_PING_URL" ] || { echo "HC_PING_URL nicht gesetzt - kein Ping"; exit 0; }
-          curl -fsS -m 10 --retry 3 "$HC_PING_URL/fail" || echo "::warning::Healthcheck-Fail-Ping fehlgeschlagen"
+      # Alarm bei Datenstillstand: nur noch ein Weg. Der Daten-Worker (worker/daten) prueft alle 5 Minuten das Alter der
+      # ausgelieferten Daten und meldet an Healthchecks - unabhaengig davon, ob GitHub oder die NAS-Reserve sie erzeugt hat.

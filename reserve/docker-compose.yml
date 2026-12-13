@@ -1,0 +1,15 @@
+services:
+  flugwetter-reserve:
+    image: python:3.12-slim
+    container_name: flugwetter-reserve
+    restart: unless-stopped
+    command: python -u /reserve/app/reserve.py
+    mem_limit: 800m          # die DS218+ hat 2 GB; Home Assistant darf nicht verdraengt werden
+    environment:
+      - TZ=Europe/Berlin
+    volumes:
+      # Pfad ggf. anpassen, falls das Volume nicht volume1 heisst
+      - /volume1/docker/flugwetter-reserve:/reserve
+      - zustand:/state
+volumes:
+  zustand:

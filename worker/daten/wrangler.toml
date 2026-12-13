@@ -1,0 +1,33 @@
+name = "flugwetter-ednh-daten"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+workers_dev = true
+preview_urls = false
+
+# Datenalter alle 5 Minuten pruefen und Healthchecks pingen
+[triggers]
+crons = ["*/5 * * * *"]
+
+[observability]
+enabled = true
+
+[vars]
+ALARM_MIN = "90"           # ueber diesem Datenalter meldet der Worker /fail an Healthchecks
+RESERVE_MIN_ALTER = "60"   # die NAS-Reserve darf erst schreiben, wenn der Stand aelter ist
+
+# Speicher: Workers KV (R2 haette eine Zahlungsart gebraucht). Ein Wert je Lauf, rund 7 MB.
+# Die ID ist kein Zugangsschluessel (ohne Anmeldung am Konto nutzlos).
+[[kv_namespaces]]
+binding = "DATEN"
+id = "c2354dfd6c0f4429be8c2c7658958633"
+
+[[durable_objects.bindings]]
+name = "TOR"
+class_name = "Tor"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Tor"]
+
+# Secrets (nie ins Repo): PUBLISH_TOKEN, RESERVE_TOKEN, HC_PING_URL (optional)
+#   npx wrangler secret put <NAME> -c worker/daten/wrangler.toml
