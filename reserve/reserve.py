@@ -3,7 +3,7 @@ aelter als 60 Minuten sind oder sich dort nicht abrufen lassen. Sonst tut er nic
 
 - Code: bei jedem faelligen Lauf frisch aus dem oeffentlichen Daten-Repo (nur lesend, kein Commit). Ist GitHub nicht
   erreichbar, gilt der zuletzt geholte Stand.
-- Der fremde Code laeuft als Benutzer ohne Rechte; das Schreib-Token liest nur dieser Waechter (Datei secret/token, 0600).
+- Der fremde Code laeuft als Benutzer ohne Rechte; das Schreib-Token liest nur dieser Waechter (Datei secret/token im Volume, 0600).
 - Jeder Lauf schreibt eine Zeile nach protokoll.log, mit der Zahl der Eingriffe (Veroeffentlichungen) der letzten 24 h.
 - Kein Healthchecks-Ping: der Alarm haengt an der Hauptpipeline (Daten-Worker).
 - Doppelt veroeffentlichen kann er nicht: eine Sperrdatei hier, das Schreibtor im Cloudflare-Worker dort.
@@ -94,7 +94,7 @@ def alter_text(alter):
 
 def geheim(name):
     try:
-        return (BASIS / "secret" / name).read_text(encoding="utf-8").strip()
+        return (ZUSTAND / "secret" / name).read_text(encoding="utf-8").strip()
     except OSError:
         return ""
 
@@ -266,17 +266,33 @@ def mit_sperre(funktion):
         return funktion()
 
 
-def schuetze_secrets():
-    """Das Token nur fuer den ausfuehrenden Benutzer (root im Container) lesbar."""
-    ordner = BASIS / "secret"
-    for p, modus in [(ordner, 0o700), (ordner / "token", 0o600)]:
-        try:
-            if p.exists():
-                if hasattr(os, "chown") and os.geteuid() == 0:
-                    os.chown(p, 0, 0)
-                os.chmod(p, modus)
-        except OSError as e:
-            log(f"Rechte fuer secret/ nicht gesetzt: {e}")
+def uebernimm_token():
+    """Die Rechte der Synology-Freigabe lassen sich aus dem Container nicht einschraenken. Eine dort abgelegte
+    secret/token wandert deshalb in das eigene Volume (nur root) und verschwindet aus der Freigabe."""
+    quelle = BASIS / "secret" / "token"
+    try:
+        wert = quelle.read_bytes().strip()
+    except OSError:
+        return
+    if not wert:
+        return
+    ziel = ZUSTAND / "secret" / "token"
+    try:
+        ziel.parent.mkdir(parents=True, exist_ok=True)
+        os.chmod(ziel.parent, 0o700)
+        neu = ziel.with_name("token.neu")
+        with os.fdopen(os.open(neu, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "wb") as f:
+            f.write(wert)
+        os.replace(neu, ziel)
+        quelle.unlink()
+    except OSError as e:
+        log(f"Token nicht übernommen: {e}")
+        return
+    try:
+        quelle.parent.rmdir()
+    except OSError:
+        pass
+    log("Token in den geschützten Speicher übernommen, Datei aus der Freigabe entfernt")
 
 
 def netz_pruefen():
@@ -292,7 +308,7 @@ def netz_pruefen():
 def main(argv):
     ZUSTAND.mkdir(parents=True, exist_ok=True)
     os.chmod(ZUSTAND, 0o755)
-    schuetze_secrets()
+    uebernimm_token()
     if "--einmal" in argv:
         return 1 if mit_sperre(lauf) == "fehler" else 0
     log(f"Start: Python {sys.version.split()[0]}, Token {'vorhanden' if geheim('token') else 'FEHLT'}")
@@ -310,7 +326,7 @@ def main(argv):
                 log("Sofortlauf angefordert (Datei jetzt)")
                 break
             time.sleep(10)
-        schuetze_secrets()
+        uebernimm_token()
 
 
 if __name__ == "__main__":

@@ -18,13 +18,26 @@ def rs(tmp_path, monkeypatch):
     import reserve
     monkeypatch.setattr(reserve, "BASIS", tmp_path / "freigabe")
     monkeypatch.setattr(reserve, "ZUSTAND", tmp_path / "zustand")
-    (tmp_path / "freigabe" / "secret").mkdir(parents=True)
-    (tmp_path / "freigabe" / "secret" / "token").write_text("reserve-geheim\n")
+    (tmp_path / "freigabe").mkdir()
+    (tmp_path / "zustand" / "secret").mkdir(parents=True)
+    (tmp_path / "zustand" / "secret" / "token").write_text("reserve-geheim\n")
     return reserve
 
 
 def protokoll(rs):
     return (rs.BASIS / "protokoll.log").read_text(encoding="utf-8").splitlines()
+
+
+def test_token_wandert_aus_der_freigabe(rs):
+    quelle = rs.BASIS / "secret" / "token"
+    quelle.parent.mkdir()
+    quelle.write_text("neues-token\n")
+    rs.uebernimm_token()
+    assert not quelle.exists() and not quelle.parent.exists()
+    assert rs.geheim("token") == "neues-token"
+    assert "neues-token" not in "\n".join(protokoll(rs))
+    rs.uebernimm_token()                       # ohne neue Datei bleibt alles
+    assert rs.geheim("token") == "neues-token" and len(protokoll(rs)) == 1
 
 
 def test_frische_daten_nichts_tun(rs):
@@ -133,7 +146,7 @@ def _tar(namen):
 
 def test_code_holen_behaelt_den_letzten_stand_bei_ausfall(rs, tmp_path):
     ziel = rs.ZUSTAND / "code"
-    rs.ZUSTAND.mkdir()
+    rs.ZUSTAND.mkdir(exist_ok=True)
     assert rs.hole_code(ziel, holen=lambda *a, **k: (200, _tar({"repo-main/dwd_icond2.py": b"neu"})))
     assert (ziel / "dwd_icond2.py").read_bytes() == b"neu"
     assert not rs.hole_code(ziel, holen=lambda *a, **k: (503, b""))

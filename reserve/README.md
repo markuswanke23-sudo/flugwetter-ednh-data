@@ -7,7 +7,7 @@ Projekt `flugwetter-reserve`, Ordner `docker/flugwetter-reserve`) um :05 und :35
 | Auf der NAS (`\\DiskStation\docker\flugwetter-reserve`) | Inhalt |
 |---|---|
 | `docker-compose.yml`, `app/reserve.py` | aus diesem Ordner, verteilt mit `tools\deploy_reserve.ps1` |
-| `secret/token` | Schreib-Token fuer Cloudflare (nur root im Container lesbar) |
+| `secret/token` | Schreib-Token fuer Cloudflare, nur zur Uebergabe: der Container verschiebt die Datei in sein Volume `zustand` (nur root) und entfernt sie aus der Freigabe. Neues Token: Datei wieder hier ablegen. |
 | `protokoll.log` | je Lauf eine Zeile: Zeit, "übersprungen" oder "veröffentlicht", Datenalter vorher, Eingriffe der letzten 24 h |
 | Datei `jetzt` anlegen | loest sofort einen Lauf aus |
 
