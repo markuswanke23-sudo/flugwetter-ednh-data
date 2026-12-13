@@ -32,7 +32,7 @@ def test_frische_daten_nichts_tun(rs):
         raise AssertionError("darf nicht rechnen")
     for alter in (0, 30, 60):
         assert rs.lauf(alter_holen=lambda: alter, bauen=nie, senden=nie) == "übersprungen"
-    assert protokoll(rs)[-1].endswith("übersprungen - Datenalter vorher 60 min")
+    assert protokoll(rs)[-1].endswith("übersprungen - Datenalter vorher 60 min - Eingriffe letzte 24 h: 0")
     assert protokoll(rs)[0][:4].isdigit()
 
 
@@ -70,18 +70,24 @@ def test_hauptpipeline_liefert_waehrend_des_rechnens_nicht_doppelt(rs):
     assert rs.lauf(alter_holen=lambda: stand[0], bauen=bauen, senden=nie) == "übersprungen"
 
 
-def test_fehler_wird_protokolliert_ohne_geheimnisse(rs, monkeypatch):
-    pings = []
-    (rs.BASIS / "secret" / "hc_url").write_text("https://hc.example/geheime-adresse")
-    monkeypatch.setattr(rs, "abruf", lambda url, **kw: pings.append(url) or (200, b""))
-
+def test_fehler_wird_protokolliert_ohne_geheimnisse(rs):
     def kaputt():
         raise RuntimeError("Berechnung fehlgeschlagen (Exit 1)")
     assert rs.lauf(alter_holen=lambda: 80, bauen=kaputt) == "fehler"
     z = protokoll(rs)[-1]
-    assert "FEHLER" in z and "Datenalter vorher 80 min" in z
-    assert pings == ["https://hc.example/geheime-adresse/fail"]
+    assert "FEHLER" in z and "Datenalter vorher 80 min" in z and "Eingriffe letzte 24 h: 0" in z
     assert "geheim" not in "\n".join(protokoll(rs))
+
+
+def test_eingriffe_der_letzten_24_stunden(rs):
+    for n in (1, 2):
+        rs.lauf(alter_holen=lambda: 90, bauen=lambda: b"x", senden=lambda d: "veröffentlicht")
+        assert f"Eingriffe letzte 24 h: {n} " in protokoll(rs)[-1]
+    rs.lauf(alter_holen=lambda: 5)
+    assert protokoll(rs)[-1].endswith("Eingriffe letzte 24 h: 2")
+    jetzt = __import__("time").time()
+    assert rs.eingriffe(jetzt=jetzt + 86399 - 5) == 2
+    assert rs.eingriffe(jetzt=jetzt + 86500) == 0
 
 
 def test_senden_mit_token_und_409(rs):
@@ -134,10 +140,3 @@ def test_code_holen_behaelt_den_letzten_stand_bei_ausfall(rs, tmp_path):
     assert not rs.hole_code(ziel, holen=lambda *a, **k: (200, _tar({"repo-main/anderes": b"x"})))
     assert not rs.hole_code(ziel, holen=lambda *a, **k: (200, _tar({"../draussen": b"x"})))
     assert (ziel / "dwd_icond2.py").read_bytes() == b"neu" and not (rs.ZUSTAND / "draussen").exists()
-
-
-def test_neue_ping_adresse_wandert_nach_secret(rs):
-    (rs.BASIS / "hc_url").write_text("https://hc.example/x")
-    rs.schuetze_secrets()
-    assert not (rs.BASIS / "hc_url").exists()
-    assert rs.geheim("hc_url") == "https://hc.example/x"

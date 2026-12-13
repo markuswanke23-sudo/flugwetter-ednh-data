@@ -8,8 +8,7 @@ Projekt `flugwetter-reserve`, Ordner `docker/flugwetter-reserve`) um :05 und :35
 |---|---|
 | `docker-compose.yml`, `app/reserve.py` | aus diesem Ordner, verteilt mit `tools\deploy_reserve.ps1` |
 | `secret/token` | Schreib-Token fuer Cloudflare (nur root im Container lesbar) |
-| `secret/hc_url` | Ping-Adresse der Healthchecks-Pruefung "Reserve" (optional, selbst anlegen) |
-| `protokoll.log` | je Lauf eine Zeile: Zeit, "übersprungen" oder "veröffentlicht", Datenalter vorher |
+| `protokoll.log` | je Lauf eine Zeile: Zeit, "übersprungen" oder "veröffentlicht", Datenalter vorher, Eingriffe der letzten 24 h |
 | Datei `jetzt` anlegen | loest sofort einen Lauf aus |
 
 Code und Regelversion kommen bei jedem faelligen Lauf aus dem Daten-Repo (nur lesend). Nach einer Aenderung an
@@ -17,8 +16,4 @@ Code und Regelversion kommen bei jedem faelligen Lauf aus dem Daten-Repo (nur le
 
 Grenzen: NOTAM fehlen (Zugang liegt nur bei GitHub). Fallen Strom oder Internet zuhause aus, faellt auch die Reserve aus.
 
-## Healthchecks-Adresse hinterlegen
-Die Reserve uebernimmt die Datei `hc_url` aus der Freigabe beim naechsten Lauf nach `secret/` (Befehl fragt verdeckt ab):
-```powershell
-$s = Read-Host "Ping-Adresse der Reserve-Pruefung" -AsSecureString; [IO.File]::WriteAllText("\\DiskStation\docker\flugwetter-reserve\hc_url", [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($s)))
-```
+Die Reserve pingt Healthchecks nicht: der Alarm haengt an der Hauptpipeline (Daten-Worker).

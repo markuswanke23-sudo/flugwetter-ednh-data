@@ -4,7 +4,7 @@
 //  GET  /status                              -> Erzeugungszeit, Alter, Erzeuger (aus dem Schreibtor, sofort aktuell)
 //  PUT  /buendel                             -> neues Buendel (Bearer PUBLISH_TOKEN = Hauptpipeline, RESERVE_TOKEN = NAS)
 //  POST /test/alter?min=N, /test/alarm?min=N -> nur mit ADMIN_TOKEN (Secret nur waehrend eines Tests gesetzt)
-//  Cron (alle 5 min)                         -> Datenalter pruefen, Healthchecks pingen (ueber ALARM_MIN: /fail)
+//  Cron (alle 5 min)                         -> Alter der letzten Daten der HAUPTPIPELINE pruefen, Healthchecks pingen
 //
 // Buendel: 4 Byte Kopflaenge (big endian), Kopf als JSON
 //   {"v":1,"generated_at":"...Z","regel_version":"...","dateien":{"icond2.json":[start,laenge],...}}, danach die Dateien.
@@ -107,7 +107,8 @@ export class Tor {
     if (url.pathname === "/alter") {                                   // Test: Stand kuenstlich altern lassen (Daten bleiben)
       if (!meta) return antwort({ fehler: "noch keine Daten" }, 409);
       const min = Number(url.searchParams.get("min"));
-      await this.state.storage.put("meta", { ...meta, generated_at: new Date(Date.now() - min * 60000).toISOString(), simuliert: true });
+      const damals = new Date(Date.now() - min * 60000).toISOString();
+      await this.state.storage.put("meta", { ...meta, generated_at: damals, haupt_generated_at: damals, simuliert: true });
       return antwort({ simuliert_alter_min: min });
     }
     const wer = url.searchParams.get("rolle");
@@ -122,11 +123,17 @@ export class Tor {
     // blockConcurrencyWhile: Pruefen und Schreiben als ein Schritt, auch wenn zwei Absender gleichzeitig kommen
     return this.state.blockConcurrencyWhile(async () => {
       const alt = await this.state.storage.get("meta");
-      if (alt && Date.parse(kopf.generated_at) <= Date.parse(alt.generated_at)) return antwort({ fehler: "nicht neuer", gespeichert: alt.generated_at }, 409);
+      // Lebenszeichen der Hauptpipeline, auch wenn die Reserve inzwischen Neueres geliefert hat
+      let haupt = (alt && alt.haupt_generated_at) || null;
+      if (wer === "haupt" && !(Date.parse(haupt) >= Date.parse(kopf.generated_at))) haupt = kopf.generated_at;
+      if (alt && Date.parse(kopf.generated_at) <= Date.parse(alt.generated_at)) {
+        if (haupt !== (alt.haupt_generated_at || null)) await this.state.storage.put("meta", { ...alt, haupt_generated_at: haupt });
+        return antwort({ fehler: "nicht neuer", gespeichert: alt.generated_at }, 409);
+      }
       const grenze = zahl(this.env.RESERVE_MIN_ALTER, 60);
       if (wer === "reserve" && alt && alterMin(alt.generated_at) <= grenze) return antwort({ fehler: "frisch", gespeichert: alt.generated_at }, 409);
       await this.env.DATEN.put(SCHLUESSEL, bytes);
-      const neu = { generated_at: kopf.generated_at, erzeuger: wer, regel_version: kopf.regel_version || null, veroeffentlicht_um: new Date().toISOString(), dateien: Object.keys(kopf.dateien).length };
+      const neu = { generated_at: kopf.generated_at, haupt_generated_at: haupt, erzeuger: wer, regel_version: kopf.regel_version || null, veroeffentlicht_um: new Date().toISOString(), dateien: Object.keys(kopf.dateien).length };
       await this.state.storage.put("meta", neu);
       return antwort({ ok: true, ...neu });
     });
@@ -139,22 +146,24 @@ export async function status(env) {
   return { ...m, alter_min: m.generated_at ? Math.round(alterMin(m.generated_at) * 10) / 10 : null };
 }
 
-/** Einziger Alarmweg bei Datenstillstand: Healthchecks. Ping "ok" nur, solange die Daten hoechstens ALARM_MIN alt sind.
- *  Faellt der Worker selbst aus, bleiben die Pings aus und Healthchecks meldet sich nach seiner Gnadenfrist. */
+/** Alarm ueber den Healthchecks-Check der Hauptpipeline: Ping "ok", solange ihre letzten Daten hoechstens ALARM_MIN alt sind.
+ *  Die Reserve aendert daran nichts (sie haelt nur die Anzeige aktuell). Faellt der Worker selbst aus, bleiben die Pings aus
+ *  und Healthchecks meldet sich nach seiner Gnadenfrist. Der Text steht in der Meldung von Healthchecks ("letzter Ping"). */
 export async function ueberwache(env, simuliert = null) {
   const s = await status(env);
-  const alter = simuliert ?? s.alter_min;
+  const alter = simuliert ?? (s.haupt_generated_at ? Math.round(alterMin(s.haupt_generated_at)) : null);
   const grenze = zahl(env.ALARM_MIN, 90);
   const ok = alter !== null && alter <= grenze;
-  const text = `Flugwetter-Daten ${alter === null ? "fehlen" : Math.round(alter) + " min alt"} (Grenze ${grenze} min, Erzeuger ${s.erzeuger || "?"})${simuliert === null ? "" : " - TEST"}`;
+  const text = (ok ? `Hauptpipeline in Ordnung, Daten ${alter} min alt.`
+    : `Hauptpipeline ohne Daten seit ${alter === null ? "unbekannt" : alter} min. Reserve auf der NAS übernimmt automatisch.`) + (simuliert === null ? "" : " (TEST)");
   if (!ok) console.error("DATENSTILLSTAND " + text);
-  if (!env.HC_PING_URL) return { ok, alter, gepingt: false };
+  if (!env.HC_PING_URL) return { ok, alter, text, gepingt: false };
   try {
     const r = await fetch(env.HC_PING_URL.trim().replace(/\/$/, "") + (ok ? "" : "/fail"), { method: "POST", body: text, signal: AbortSignal.timeout(10000) });
-    return { ok, alter, gepingt: r.ok };
+    return { ok, alter, text, gepingt: r.ok };
   } catch (e) {
     console.error("FEHLER_HEALTHCHECK", String(e && e.message));   // ohne URL: die Ping-Adresse ist geheim
-    return { ok, alter, gepingt: false };
+    return { ok, alter, text, gepingt: false };
   }
 }
 

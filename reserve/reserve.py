@@ -4,7 +4,8 @@ aelter als 60 Minuten sind oder sich dort nicht abrufen lassen. Sonst tut er nic
 - Code: bei jedem faelligen Lauf frisch aus dem oeffentlichen Daten-Repo (nur lesend, kein Commit). Ist GitHub nicht
   erreichbar, gilt der zuletzt geholte Stand.
 - Der fremde Code laeuft als Benutzer ohne Rechte; das Schreib-Token liest nur dieser Waechter (Datei secret/token, 0600).
-- Jeder Lauf schreibt eine Zeile nach protokoll.log. secret/hc_url (falls vorhanden) bekommt nach jedem Lauf einen Ping.
+- Jeder Lauf schreibt eine Zeile nach protokoll.log, mit der Zahl der Eingriffe (Veroeffentlichungen) der letzten 24 h.
+- Kein Healthchecks-Ping: der Alarm haengt an der Hauptpipeline (Daten-Worker).
 - Doppelt veroeffentlichen kann er nicht: eine Sperrdatei hier, das Schreibtor im Cloudflare-Worker dort.
 
 Aufruf:  python reserve.py            Dauerbetrieb (:05 und :35); die Datei state/jetzt loest sofort einen Lauf aus
@@ -98,14 +99,22 @@ def geheim(name):
         return ""
 
 
-def ping(ok, text):
-    url = geheim("hc_url")
-    if not url:
-        return
+def eingriffe(neu=False, jetzt=None):
+    """Zahl der Veroeffentlichungen der Reserve in den letzten 24 h; neu=True zaehlt eine dazu."""
+    jetzt = time.time() if jetzt is None else jetzt
+    p = ZUSTAND / "eingriffe.json"
     try:
-        abruf(url.rstrip("/") + ("" if ok else "/fail"), daten=text.encode("utf-8"), timeout=10)
-    except Exception as e:  # noqa: BLE001
-        log(f"Healthchecks-Ping fehlgeschlagen ({type(e).__name__})")          # ohne Adresse: sie ist geheim
+        liste = [t for t in json.loads(p.read_text()) if 0 <= jetzt - t < 86400]
+    except (OSError, ValueError):
+        liste = []
+    if neu:
+        liste.append(jetzt)
+    try:
+        ZUSTAND.mkdir(parents=True, exist_ok=True)
+        p.write_text(json.dumps(liste))
+    except OSError as e:
+        print("Zaehler nicht schreibbar:", e, flush=True)
+    return len(liste)
 
 
 def naechster_lauf(jetzt):
@@ -218,8 +227,7 @@ def lauf(alter_holen=datenalter, bauen=berechne_buendel, senden=sende):
     """Ein Lauf -> 'veröffentlicht' | 'übersprungen' | 'fehler'. Genau eine Ergebniszeile im Protokoll."""
     alter = alter_holen()
     if not faellig(alter):
-        log(f"übersprungen - Datenalter vorher {alter_text(alter)}")
-        ping(True, "übersprungen")
+        log(f"übersprungen - Datenalter vorher {alter_text(alter)} - Eingriffe letzte 24 h: {eingriffe()}")
         return "übersprungen"
     t0 = time.time()
     try:
@@ -233,12 +241,11 @@ def lauf(alter_holen=datenalter, bauen=berechne_buendel, senden=sende):
             spitze = f", Speicherspitze {resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss // 1024} MB"
         except ImportError:
             pass
-        log(f"{erg} - Datenalter vorher {alter_text(alter)} (Rechenzeit {dauer}{spitze})")
-        ping(True, erg)
+        n = eingriffe(neu=erg == "veröffentlicht")
+        log(f"{erg} - Datenalter vorher {alter_text(alter)} - Eingriffe letzte 24 h: {n} (Rechenzeit {dauer}{spitze})")
         return erg
     except Exception as e:  # noqa: BLE001
-        log(f"übersprungen (FEHLER: {type(e).__name__}: {str(e)[:200]}) - Datenalter vorher {alter_text(alter)}")
-        ping(False, "Reserve: Fehler")
+        log(f"übersprungen (FEHLER: {type(e).__name__}: {str(e)[:200]}) - Datenalter vorher {alter_text(alter)} - Eingriffe letzte 24 h: {eingriffe()}")
         return "fehler"
 
 
@@ -260,18 +267,9 @@ def mit_sperre(funktion):
 
 
 def schuetze_secrets():
-    """Token und Ping-Adresse nur fuer den ausfuehrenden Benutzer (root im Container) lesbar.
-    Eine neue Ping-Adresse legt man als Datei hc_url direkt in die Freigabe; sie wandert von dort nach secret/."""
+    """Das Token nur fuer den ausfuehrenden Benutzer (root im Container) lesbar."""
     ordner = BASIS / "secret"
-    neu = BASIS / "hc_url"
-    try:
-        if neu.exists():
-            ordner.mkdir(exist_ok=True)
-            os.replace(neu, ordner / "hc_url")
-            log("Healthchecks-Adresse uebernommen")
-    except OSError as e:
-        log(f"Healthchecks-Adresse nicht uebernommen: {e}")
-    for p, modus in [(ordner, 0o700), (ordner / "token", 0o600), (ordner / "hc_url", 0o600)]:
+    for p, modus in [(ordner, 0o700), (ordner / "token", 0o600)]:
         try:
             if p.exists():
                 if hasattr(os, "chown") and os.geteuid() == 0:
@@ -297,8 +295,7 @@ def main(argv):
     schuetze_secrets()
     if "--einmal" in argv:
         return 1 if mit_sperre(lauf) == "fehler" else 0
-    log(f"Start: Python {sys.version.split()[0]}, Token {'vorhanden' if geheim('token') else 'FEHLT'}, "
-        f"Healthchecks {'eingerichtet' if geheim('hc_url') else 'nicht eingerichtet'}")
+    log(f"Start: Python {sys.version.split()[0]}, Token {'vorhanden' if geheim('token') else 'FEHLT'}")
     netz_pruefen()
     marke = BASIS / "jetzt"
     while True:
