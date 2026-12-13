@@ -40,6 +40,33 @@ export function leseKopf(bytes) {
   return kopf;
 }
 
+/** Ein Lauf ohne Platzdateien (z. B. Open-Meteo gedrosselt) darf die gespeicherten Plaetze nicht loeschen: dann bleiben sie,
+ *  jede mit ihrer eigenen Erzeugungszeit. Gleiches Verhalten wie beim Zweig 'plaetze' auf GitHub. Liefert das zu speichernde Buendel. */
+export function behaltePlaetze(neu, alt) {
+  const istPlatz = (n) => n.startsWith("plaetze/");
+  const kopfNeu = leseKopf(neu);
+  if (!alt || Object.keys(kopfNeu.dateien).some(istPlatz)) return { bytes: neu, kopf: kopfNeu };
+  const dateiBereich = (b) => b.subarray(4 + new DataView(b.buffer, b.byteOffset, 4).getUint32(0));
+  let kopfAlt;
+  try { kopfAlt = leseKopf(alt); } catch { return { bytes: neu, kopf: kopfNeu }; }
+  const teile = [
+    ...Object.entries(kopfNeu.dateien).map(([n, [s, l]]) => [n, dateiBereich(neu).subarray(s, s + l)]),
+    ...Object.entries(kopfAlt.dateien).filter(([n]) => istPlatz(n)).map(([n, [s, l]]) => [n, dateiBereich(alt).subarray(s, s + l)]),
+  ];
+  const dateien = {};
+  let gesamt = 0;
+  for (const [n, t] of teile) { dateien[n] = [gesamt, t.byteLength]; gesamt += t.byteLength; }
+  const kopf = { ...kopfNeu, dateien };
+  const roh = new TextEncoder().encode(JSON.stringify(kopf));
+  const bytes = new Uint8Array(4 + roh.byteLength + gesamt);
+  if (roh.byteLength > MAX_KOPF || bytes.byteLength > MAX_BYTES) return { bytes: neu, kopf: kopfNeu };
+  new DataView(bytes.buffer).setUint32(0, roh.byteLength);
+  bytes.set(roh, 4);
+  let p = 4 + roh.byteLength;
+  for (const [, t] of teile) { bytes.set(t, p); p += t.byteLength; }
+  return { bytes, kopf };
+}
+
 /** Liest aus einem Strom nur, was gebraucht wird (icond2.json steht vorne: kein Laden des ganzen Buendels). */
 function leser(strom) {
   const r = strom.getReader();
@@ -132,8 +159,10 @@ export class Tor {
       }
       const grenze = zahl(this.env.RESERVE_MIN_ALTER, 60);
       if (wer === "reserve" && alt && alterMin(alt.generated_at) <= grenze) return antwort({ fehler: "frisch", gespeichert: alt.generated_at }, 409);
-      await this.env.DATEN.put(SCHLUESSEL, bytes);
-      const neu = { generated_at: kopf.generated_at, haupt_generated_at: haupt, erzeuger: wer, regel_version: kopf.regel_version || null, veroeffentlicht_um: new Date().toISOString(), dateien: Object.keys(kopf.dateien).length };
+      const vorher = alt ? await this.env.DATEN.get(SCHLUESSEL, { type: "arrayBuffer" }) : null;
+      const ablage = behaltePlaetze(bytes, vorher && new Uint8Array(vorher));
+      await this.env.DATEN.put(SCHLUESSEL, ablage.bytes);
+      const neu = { generated_at: kopf.generated_at, haupt_generated_at: haupt, erzeuger: wer, regel_version: kopf.regel_version || null, veroeffentlicht_um: new Date().toISOString(), dateien: Object.keys(ablage.kopf.dateien).length };
       await this.state.storage.put("meta", neu);
       return antwort({ ok: true, ...neu });
     });
