@@ -222,6 +222,14 @@
     "kritische_quellen": ["modell", "metar"]
   },
 
+  "warnungen": {
+    "_hinweis": "Amtliche DWD-Warnungen (warnungen.py): nur Anzeige, ohne Einfluss auf die Bewertung. Daten aelter als veraltet_min heissen 'Warnungen veraltet'.",
+    "veraltet_min": 60,
+    "dwd_url": "https://opendata.dwd.de/weather/alerts/cap/DISTRICT_DWD_STAT/",
+    "brightsky_url": "https://api.brightsky.dev/alerts?lat={lat}&lon={lon}",
+    "vorher_url": "https://flugwetter-ednh-daten.markus-wanke23.workers.dev/warnungen/{icao}.json"
+  },
+
   "modell": {
     "basis_bezug": "platz",
     "om_modell": "icon_seamless",

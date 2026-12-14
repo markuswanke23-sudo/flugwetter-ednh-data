@@ -1,6 +1,6 @@
 // Auslieferung der Flugwetter-Daten ueber Cloudflare, unabhaengig von GitHub.
 //
-//  GET  /icond2.json, /plaetze/<ICAO>.json   -> Datei aus dem Buendel (Workers KV), CORS offen
+//  GET  /icond2.json, /plaetze/<ICAO>.json, /warnungen/<ICAO>.json -> Datei aus dem Buendel (Workers KV), CORS offen
 //  GET  /status                              -> Erzeugungszeit, Alter, Erzeuger (aus dem Schreibtor, sofort aktuell)
 //  PUT  /buendel                             -> neues Buendel (Bearer PUBLISH_TOKEN = Hauptpipeline, RESERVE_TOKEN = NAS)
 //  POST /test/alter?min=N, /test/alarm?min=N -> nur mit ADMIN_TOKEN (Secret nur waehrend eines Tests gesetzt)
@@ -16,7 +16,7 @@
 const SCHLUESSEL = "buendel";
 const MAX_BYTES = 24 * 1024 * 1024;            // KV-Grenze 25 MiB
 const MAX_KOPF = 64 * 1024;
-const DATEI = /^(icond2\.json|plaetze\/[A-Z0-9]{4}\.json)$/;
+const DATEI = /^(icond2\.json|(plaetze|warnungen)\/[A-Z0-9]{4}\.json)$/;
 
 const antwort = (o, status = 200) =>
   new Response(JSON.stringify(o), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "access-control-allow-origin": "*" } });
@@ -40,18 +40,22 @@ export function leseKopf(bytes) {
   return kopf;
 }
 
-/** Ein Lauf ohne Platzdateien (z. B. Open-Meteo gedrosselt) darf die gespeicherten Plaetze nicht loeschen: dann bleiben sie,
- *  jede mit ihrer eigenen Erzeugungszeit. Gleiches Verhalten wie beim Zweig 'plaetze' auf GitHub. Liefert das zu speichernde Buendel. */
+/** Ein Lauf ohne Platz- oder Warnungsdateien (z. B. Open-Meteo gedrosselt) darf die gespeicherten nicht loeschen: dann bleiben sie,
+ *  jede mit ihrer eigenen Zeit. Gleiches Verhalten wie beim Zweig 'plaetze' auf GitHub. Liefert das zu speichernde Buendel. */
 export function behaltePlaetze(neu, alt) {
-  const istPlatz = (n) => n.startsWith("plaetze/");
+  const ordner = (n) => n.slice(0, n.indexOf("/") + 1);
   const kopfNeu = leseKopf(neu);
-  if (!alt || Object.keys(kopfNeu.dateien).some(istPlatz)) return { bytes: neu, kopf: kopfNeu };
+  const da = new Set(Object.keys(kopfNeu.dateien).map(ordner));
+  const fehlt = ["plaetze/", "warnungen/"].filter((o) => !da.has(o));
+  if (!alt || !fehlt.length) return { bytes: neu, kopf: kopfNeu };
   const dateiBereich = (b) => b.subarray(4 + new DataView(b.buffer, b.byteOffset, 4).getUint32(0));
   let kopfAlt;
   try { kopfAlt = leseKopf(alt); } catch { return { bytes: neu, kopf: kopfNeu }; }
+  const behalten = Object.entries(kopfAlt.dateien).filter(([n]) => fehlt.includes(ordner(n)));
+  if (!behalten.length) return { bytes: neu, kopf: kopfNeu };
   const teile = [
     ...Object.entries(kopfNeu.dateien).map(([n, [s, l]]) => [n, dateiBereich(neu).subarray(s, s + l)]),
-    ...Object.entries(kopfAlt.dateien).filter(([n]) => istPlatz(n)).map(([n, [s, l]]) => [n, dateiBereich(alt).subarray(s, s + l)]),
+    ...behalten.map(([n, [s, l]]) => [n, dateiBereich(alt).subarray(s, s + l)]),
   ];
   const dateien = {};
   let gesamt = 0;

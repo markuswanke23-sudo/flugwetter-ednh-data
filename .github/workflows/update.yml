@@ -105,6 +105,8 @@ jobs:
         if: always() && (steps.calc.outcome == 'success' || steps.calc.outcome == 'failure')
         run: |
           ls plaetze/*.json >/dev/null 2>&1 || { echo "keine Platzdateien"; exit 0; }
+          # Amtliche Warnungen je Platz liegen im selben Zweig unter warnungen/ (Rueckfall der Karte, wenn Cloudflare aus ist)
+          if ls warnungen/*.json >/dev/null 2>&1; then mkdir -p plaetze/warnungen && cp warnungen/*.json plaetze/warnungen/; fi
           export GIT_INDEX_FILE="$RUNNER_TEMP/plaetze.index"
           git --work-tree=plaetze add -A
           commit=$(git -c user.name=icond2-bot -c user.email=icond2-bot@users.noreply.github.com commit-tree "$(git write-tree)" -m "Plaetze")

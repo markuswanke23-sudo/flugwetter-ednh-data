@@ -27,14 +27,15 @@ def baue(verz="."):
     if not g or not doc.get("bewertung"):
         raise ValueError("icond2.json ohne generated_at oder bewertung")
     teile = [(HAUPTDATEI, haupt)]
-    for p in sorted(glob.glob(os.path.join(verz, "plaetze", "*.json"))):
-        with open(p, "rb") as f:
-            b = f.read()
-        try:
-            json.loads(b.decode("utf-8"))
-        except ValueError:
-            continue
-        teile.append(("plaetze/" + os.path.basename(p), b))
+    for ordner in ("plaetze", "warnungen"):
+        for p in sorted(glob.glob(os.path.join(verz, ordner, "*.json"))):
+            with open(p, "rb") as f:
+                b = f.read()
+            try:
+                json.loads(b.decode("utf-8"))
+            except ValueError:
+                continue
+            teile.append((ordner + "/" + os.path.basename(p), b))
     dateien, start = {}, 0
     for name, b in teile:
         dateien[name] = [start, len(b)]

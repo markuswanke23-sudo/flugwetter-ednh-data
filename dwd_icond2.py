@@ -34,6 +34,7 @@ import satellite
 import trend as trend_log
 import rohlauf
 import visibility as vis
+import warnungen
 import webcam
 from fwutil import floor_hour, iso, parse_iso, sun_elevation
 from net import log
@@ -509,4 +510,8 @@ if __name__ == "__main__":
         import traceback
         traceback.print_exc()
         rc = 1
+    try:                      # ganz am Ende (frisch vor der Veroeffentlichung) und auch nach einem Modellausfall
+        warnungen.run(CFG, PLAETZE, OUT)
+    except Exception as e:  # noqa: BLE001
+        log("Warnungen fehlgeschlagen:", repr(e))
     sys.exit(rc)

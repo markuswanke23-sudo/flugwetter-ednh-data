@@ -12,3 +12,4 @@ plaetze_cache.json
 plaetze/
 roh_laeufe.json.gz
 om_cache.json
+warnungen/*.json
