@@ -135,7 +135,8 @@ def test_platzangaben_in_der_config():
     import json
     import re
     from pathlib import Path
-    pipe = Path(__file__).resolve().parents[1] / "pipeline"
+    root = Path(__file__).resolve().parents[1]
+    pipe = root / "pipeline" if (root / "pipeline").is_dir() else root   # Hauptrepo: pipeline/, Daten-Repo: Wurzel
     cfg = json.loads((pipe / "flugwetter_config.json").read_text(encoding="utf-8"))
     plaetze = json.loads((pipe / "plaetze.json").read_text(encoding="utf-8"))["plaetze"]
     pa = {k: v for k, v in cfg["platzangaben"].items() if not k.startswith("_")}
