@@ -131,7 +131,7 @@ def test_datei_nennt_die_abgeleiteten_werte_des_hauptplatzes():
 
 
 def test_platzangaben_in_der_config():
-    """Je Platz der Config optionale Angaben (ppr, telefon, zeiten, homepage, stand); Homepage nur https, Stand JJJJ-MM-TT, ppr aus fester Liste."""
+    """Je Platz der Config optionale Angaben (ppr, telefon, zeiten, homepage, stand, oeffnung); Homepage nur https, Stand JJJJ-MM-TT, ppr aus fester Liste."""
     import json
     import re
     from pathlib import Path
@@ -142,7 +142,63 @@ def test_platzangaben_in_der_config():
     pa = {k: v for k, v in cfg["platzangaben"].items() if not k.startswith("_")}
     assert set(pa) == {p["icao"] for p in plaetze}                       # alle Plaetze, kein Platz fehlt oder ist zu viel
     for icao, a in pa.items():
-        assert set(a) == {"ppr", "telefon", "zeiten", "homepage", "stand"}, icao
+        assert set(a) == {"ppr", "telefon", "zeiten", "homepage", "stand", "oeffnung"}, icao
         assert a["ppr"] in ("", "ja", "nein", "auf Anfrage"), icao
         assert a["homepage"] == "" or re.fullmatch(r"https://[^\s<>\"']+", a["homepage"]), icao
         assert a["stand"] == "" or re.fullmatch(r"\d{4}-\d{2}-\d{2}", a["stand"]), icao
+
+
+_TAG = r"(?:Mo|Di|Mi|Do|Fr|Sa|So)"
+_UHR = r"(?:[01]\d|2[0-3]):[0-5]\d|24:00"
+
+
+def _min(uhr):
+    h, m = uhr.split(":")
+    return int(h) * 60 + int(m)
+
+
+def test_oeffnungszeiten_in_der_config_sind_gueltig():
+    """oeffnung je Platz: sommer/winter, Eintraege {tage, von, bis} in Ortszeit; von < bis, Wochentage und Uhrzeiten im festen Format."""
+    import json
+    import re
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[1]
+    pipe = root / "pipeline" if (root / "pipeline").is_dir() else root
+    cfg = json.loads((pipe / "flugwetter_config.json").read_text(encoding="utf-8"))
+    for icao, a in cfg["platzangaben"].items():
+        if icao.startswith("_"):
+            continue
+        o = a["oeffnung"]
+        assert set(o) == {"sommer", "winter"}, icao
+        for saison, liste in o.items():
+            assert isinstance(liste, list), (icao, saison)
+            for e in liste:
+                assert set(e) == {"tage", "von", "bis"}, (icao, saison, e)
+                assert re.fullmatch(rf"täglich|{_TAG}(?:-{_TAG})?(?:,{_TAG}(?:-{_TAG})?)*", e["tage"]), (icao, saison, e)
+                assert re.fullmatch(_UHR, e["von"]) and re.fullmatch(_UHR, e["bis"]), (icao, saison, e)
+                assert _min(e["von"]) < _min(e["bis"]), (icao, saison, e)
+
+
+def test_sommerzeit_regel_gilt_fuer_berlin_zuerich_und_wien():
+    """Die Karte schaltet Sommer/Winter nach 'letzter Sonntag Maerz bis vor letztem Sonntag Oktober'; die drei Zeitzonen wechseln genau dort."""
+    import datetime as dt
+    import pytest
+    zoneinfo = pytest.importorskip("zoneinfo")
+    try:
+        zonen = [zoneinfo.ZoneInfo(z) for z in ("Europe/Berlin", "Europe/Zurich", "Europe/Vienna")]
+    except zoneinfo.ZoneInfoNotFoundError:
+        pytest.skip("keine Zeitzonendaten (tzdata) vorhanden")
+
+    def letzter_sonntag(jahr, monat):
+        d = dt.date(jahr, monat, 31)
+        return d - dt.timedelta(days=(d.weekday() + 1) % 7)
+
+    for jahr in range(2026, 2041):
+        von, bis = letzter_sonntag(jahr, 3), letzter_sonntag(jahr, 10)
+        tag = dt.date(jahr, 1, 1)
+        while tag.year == jahr:
+            regel = von <= tag < bis
+            mittag = dt.datetime(tag.year, tag.month, tag.day, 12)
+            for z in zonen:
+                assert (mittag.replace(tzinfo=z).utcoffset() == dt.timedelta(hours=2)) == regel, (z.key, tag)
+            tag += dt.timedelta(days=1)
