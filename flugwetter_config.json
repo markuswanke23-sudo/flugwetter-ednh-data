@@ -192,9 +192,32 @@
     },
     "namen": { "ETHL": "Laupheim", "ETSN": "Neuburg", "ETSI": "Ingolstadt-Manching", "LSZH": "Zürich", "LSZR": "St. Gallen", "LSMD": "Dübendorf" }
   },
-  "notam": {
-    "_hinweis": "NOTAM-Hinweis im Flugfenster: raum_nm = Uebungsraum je Platz (EDNH: Airwork suedlich bis Hoehe Kempten, noerdlich bis zur A8), korridor_nm = Breite beiderseits der Strecke, bis_fl = nur NOTAMs, deren Untergrenze darunter liegt, max_radius_nm = groessere Gebiete (ganze FIR) werden nicht als Hinweis gezeigt.",
-    "raum_nm": { "EDNH": 25 }, "korridor_nm": 5, "bis_fl": 75, "max_radius_nm": 50
+  "platzangaben": {
+    "_hinweis": "Angaben je Platz fuer den Info-Bereich der Karte, alle Felder optional und leer = nichts anzeigen. ppr: ja | nein | auf Anfrage; telefon und zeiten: Freitext (zeiten z. B. Sommer/Winter); homepage: nur https://; stand: JJJJ-MM-TT. Aendert nichts an Bewertung oder Flugfenster.",
+    "EDNH": { "ppr": "", "telefon": "", "zeiten": "", "homepage": "", "stand": "" },
+    "EDJA": { "ppr": "", "telefon": "", "zeiten": "", "homepage": "", "stand": "" },
+    "EDMN": { "ppr": "", "telefon": "", "zeiten": "", "homepage": "", "stand": "" },
+    "EDMK": { "ppr": "", "telefon": "", "zeiten": "", "homepage": "", "stand": "" },
+    "EDNL": { "ppr": "", "telefon": "", "zeiten": "", "homepage": "", "stand": "" },
+    "EDMT": { "ppr": "", "telefon": "", "zeiten": "", "homepage": "", "stand": "" },
+    "ETSL": { "ppr": "", "telefon": "", "zeiten": "", "homepage": "", "stand": "" },
+    "ETHA": { "ppr": "", "telefon": "", "zeiten": "", "homepage": "", "stand": "" },
+    "EDMA": { "ppr": "", "telefon": "", "zeiten": "", "homepage": "", "stand": "" },
+    "EDMO": { "ppr": "", "telefon": "", "zeiten": "", "homepage": "", "stand": "" },
+    "EDMJ": { "ppr": "", "telefon": "", "zeiten": "", "homepage": "", "stand": "" },
+    "EDTM": { "ppr": "", "telefon": "", "zeiten": "", "homepage": "", "stand": "" },
+    "EDTD": { "ppr": "", "telefon": "", "zeiten": "", "homepage": "", "stand": "" },
+    "EDNY": { "ppr": "", "telefon": "", "zeiten": "", "homepage": "", "stand": "" },
+    "EDMQ": { "ppr": "", "telefon": "", "zeiten": "", "homepage": "", "stand": "" },
+    "EDPA": { "ppr": "", "telefon": "", "zeiten": "", "homepage": "", "stand": "" },
+    "EDTY": { "ppr": "", "telefon": "", "zeiten": "", "homepage": "", "stand": "" },
+    "EDNG": { "ppr": "", "telefon": "", "zeiten": "", "homepage": "", "stand": "" },
+    "EDDS": { "ppr": "", "telefon": "", "zeiten": "", "homepage": "", "stand": "" },
+    "EDDM": { "ppr": "", "telefon": "", "zeiten": "", "homepage": "", "stand": "" },
+    "LSZR": { "ppr": "", "telefon": "", "zeiten": "", "homepage": "", "stand": "" },
+    "LOWI": { "ppr": "", "telefon": "", "zeiten": "", "homepage": "", "stand": "" },
+    "LOWS": { "ppr": "", "telefon": "", "zeiten": "", "homepage": "", "stand": "" },
+    "ETHL": { "ppr": "", "telefon": "", "zeiten": "", "homepage": "", "stand": "" }
   },
   "anzeige": {
     "_hinweis": "Prozentwert (Karte) = Modellchance, mindestens die angezeigte Stufe zu erreichen (gruen: 'fliegbar', sonst 'mindestens eingeschraenkt'); unter chance_ab_pct wird nichts gezeigt. Unter dem Spread nebel_spread_k steht 'Nebelgefahr', aber nur bei Wind bis nebel_wind_kt oder ausserhalb 09-17 Uhr. Pfeil = besser/schlechter als vorhergesagt (Vorhersage von gestern, trend.py), bezogen auf das beste Fenster, ohne Fenster den Tag: erst Stufe, dann Stunden in dieser Stufe, dann Prozentwert; Pfeil hoch/runter erst ab tendenz_schwelle_pp Prozentpunkten. Bestes Fenster = beste Statusstufe des Tages. chance_deckel_rot: hoechste angezeigte Chance bei Status rot.",

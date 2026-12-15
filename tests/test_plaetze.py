@@ -128,3 +128,20 @@ def test_datei_nennt_die_abgeleiteten_werte_des_hauptplatzes():
     assert roh["platzrunde"]["gelb"] == cfg["platzrunde"]["gelb"] and roh["modi"]["vfr"]["gelb"] == cfg["modi"]["vfr"]["gelb"]
     haupt = next(p for p in plaetze.load() if p["icao"] == roh["platz"]["icao"])
     assert roh["platz"]["circuit_height_ft_agl"] == haupt["circuit_height_ft_agl"] == 966
+
+
+def test_platzangaben_in_der_config():
+    """Je Platz der Config optionale Angaben (ppr, telefon, zeiten, homepage, stand); Homepage nur https, Stand JJJJ-MM-TT, ppr aus fester Liste."""
+    import json
+    import re
+    from pathlib import Path
+    pipe = Path(__file__).resolve().parents[1] / "pipeline"
+    cfg = json.loads((pipe / "flugwetter_config.json").read_text(encoding="utf-8"))
+    plaetze = json.loads((pipe / "plaetze.json").read_text(encoding="utf-8"))["plaetze"]
+    pa = {k: v for k, v in cfg["platzangaben"].items() if not k.startswith("_")}
+    assert set(pa) == {p["icao"] for p in plaetze}                       # alle Plaetze, kein Platz fehlt oder ist zu viel
+    for icao, a in pa.items():
+        assert set(a) == {"ppr", "telefon", "zeiten", "homepage", "stand"}, icao
+        assert a["ppr"] in ("", "ja", "nein", "auf Anfrage"), icao
+        assert a["homepage"] == "" or re.fullmatch(r"https://[^\s<>\"']+", a["homepage"]), icao
+        assert a["stand"] == "" or re.fullmatch(r"\d{4}-\d{2}-\d{2}", a["stand"]), icao

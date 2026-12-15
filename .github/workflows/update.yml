@@ -29,7 +29,6 @@ jobs:
       - run: pip install -r requirements.txt
       # Modell-Zwischenspeicher (model_cache*.json, grid_cache.json, Teil-Checkpoint) liegen NICHT im Git, sondern im Actions-Cache.
       # Ebenso die Rohstundenwerte der letzten 36 h (roh_laeufe.json.gz, fuer die Pfeile nach Regelaenderungen).
-      # Und das Autorouter-Token (notam_token.enc, verschluesselt; es gilt Tage, pro Konto sind nur 20 gleichzeitig erlaubt).
       # Schluessel = Inhaltshash: gespeichert wird nur, wenn sich etwas geaendert hat; restore-keys holt den juengsten Stand.
       - name: Zwischenspeicher laden
         uses: actions/cache/restore@v4
@@ -42,14 +41,10 @@ jobs:
             plaetze_cache.json
             roh_laeufe.json.gz
             om_cache.json
-            notam_token.enc
           key: fwcache-none
           restore-keys: fwcache-
       - name: Daten berechnen
         id: calc
-        env:
-          AUTOROUTER_USER: ${{ secrets.AUTOROUTER_USER }}
-          AUTOROUTER_PASS: ${{ secrets.AUTOROUTER_PASS }}
         # Exit-Code: 0 ok, 2 kritische Quelle mehrfach ausgefallen (Datei trotzdem geschrieben), 1 nichts geschrieben.
         # continue-on-error: Ergebnis wird auch bei Code 2 committed, der Lauf danach aber als fehlgeschlagen gemeldet.
         run: python dwd_icond2.py .
@@ -68,8 +63,7 @@ jobs:
             plaetze_cache.json
             roh_laeufe.json.gz
             om_cache.json
-            notam_token.enc
-          key: fwcache-${{ hashFiles('model_cache.json', 'model_cache_eu.json', 'grid_cache.json', 'model_partial.json', 'plaetze_cache.json', 'roh_laeufe.json.gz', 'om_cache.json', 'notam_token.enc') }}
+          key: fwcache-${{ hashFiles('model_cache.json', 'model_cache_eu.json', 'grid_cache.json', 'model_partial.json', 'plaetze_cache.json', 'roh_laeufe.json.gz', 'om_cache.json') }}
       - name: Ausgabe pruefen
         id: validate
         if: always() && (steps.calc.outcome == 'success' || steps.calc.outcome == 'failure')

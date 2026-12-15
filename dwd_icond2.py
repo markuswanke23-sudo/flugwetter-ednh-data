@@ -25,7 +25,6 @@ import metarlib as ml
 import mosmix
 import niederschlag_wahr
 import net
-import notam
 import omdata
 import plaetze
 import rating as rt
@@ -335,28 +334,9 @@ def main():
     except Exception as e:  # noqa: BLE001
         log("Kalibrierungsbericht fehlgeschlagen:", e)
 
-    ntm = None
-    prev_ntm = (prev or {}).get("notams") if isinstance(prev, dict) else None
-    if isinstance(prev_ntm, dict) and prev_ntm.get("ok") and prev_ntm.get("stand") and prev_ntm.get("fmt") == notam.FMT:
-        try:
-            age_min = (now - datetime.fromisoformat(prev_ntm["stand"].replace("Z", "+00:00"))).total_seconds() / 60.0
-            if 0 <= age_min < notam.CACHE_MIN:
-                ntm = prev_ntm
-        except Exception:  # noqa: BLE001
-            pass
-    if ntm is None:
-        try:
-            ntm = notam.fetch(CFG, now)
-            if not ntm.get("ok") and ntm.get("konfiguriert"):
-                log("NOTAM-Abruf fehlgeschlagen:", ntm.get("hinweis"))
-        except Exception as e:  # noqa: BLE001
-            log("NOTAM fehlgeschlagen:", e)
-            ntm = {"ok": False, "konfiguriert": True, "hinweis": notam.HINWEIS_AUS, "items": []}
-
     hb = heartbeat(now, prev, t0, t0e, obs, metars, om, vis_d, d2, eu, status, dwd, sat, wcam, ens, om_stand)
     doc = {
         "quelle": "DWD ICON-D2 (opendata.dwd.de)", "generated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),  # UTC, Zeitpunkt des Schreibens: Karte (Stand/Alter) und Worker lesen es
-        "notams": ntm,
         "lauf": iso(t0), "stand": iso(now), "eu_lauf": None if t0e is None else iso(t0e),
         "gitterpunkt": {"lat": CFG["platz"]["lat"], "lon": CFG["platz"]["lon"], "hoehe_m": CFG["platz"]["elev_m"], "zellen": 9},
         "basis_hinweis": "Basis = unterste Modellschicht mit Bedeckung >= 50 % (ft ueber Grund), 3x3-Punkte, Verteilung statt Einzelwert; 9999 = keine bis 8000 ft",
@@ -365,7 +345,7 @@ def main():
         "stunden": hours_legacy,
         "bewertung": {"version": 2, "regel_version": ctx["regeln"], "erzeugt": iso(now),
                       "schwellen": {"platzrunde": CFG["platzrunde"], "plaetze_minima": plaetze.minima_je_platz(CFG, PLAETZE), "stufen": CFG["stufen"], "platz": CFG["platz"], "klassen": CFG["klassen"], "fenster": CFG["fenster"], "dichtehoehe": CFG["dichtehoehe"],
-                                    "modi": CFG.get("modi"), "anzeige": CFG.get("anzeige"), "umkreis": CFG.get("umkreis"), "notam": CFG.get("notam"), "vorschau": CFG.get("vorschau"),
+                                    "modi": CFG.get("modi"), "anzeige": CFG.get("anzeige"), "umkreis": CFG.get("umkreis"), "platzangaben": CFG.get("platzangaben"), "vorschau": CFG.get("vorschau"),
                                     "betrieb": {k: CFG["betrieb"][k] for k in ("alter_hinweis_min", "alter_warn_min", "alter_veraltet_min", "ha_info_min", "max_alter_om_heute_h")}},
                       "verifikation": {k: (verif or {}).get(k) for k in ("kennzahlen", "modellvergleich")}, "heartbeat": hb, **bew},
     }

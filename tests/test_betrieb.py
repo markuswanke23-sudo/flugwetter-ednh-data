@@ -99,8 +99,3 @@ def test_heartbeat_nennt_fehlende_nebenquellen():
     krit = {"status": "kritisch", "quellen": []}
     dwd.quelle_dazu(krit, "Weitere Plätze", False)
     assert krit["status"] == "kritisch"
-
-
-def test_notam_hinweis_ohne_interne_details():
-    import notam
-    assert notam.HINWEIS_AUS == "NOTAM derzeit nicht verfügbar – DFS-Briefing nutzen"

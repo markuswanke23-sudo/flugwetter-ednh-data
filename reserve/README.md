@@ -14,6 +14,6 @@ Projekt `flugwetter-reserve`, Ordner `docker/flugwetter-reserve`) um :05 und :35
 Code und Regelversion kommen bei jedem faelligen Lauf aus dem Daten-Repo (nur lesend). Nach einer Aenderung an
 `reserve.py` selbst: `tools\deploy_reserve.ps1`, dann das Projekt im Container Manager neu starten.
 
-Grenzen: NOTAM fehlen (Zugang liegt nur bei GitHub). Fallen Strom oder Internet zuhause aus, faellt auch die Reserve aus.
+Grenzen: Fallen Strom oder Internet zuhause aus, faellt auch die Reserve aus.
 
 Die Reserve pingt Healthchecks nicht: der Alarm haengt an der Hauptpipeline (Daten-Worker).
