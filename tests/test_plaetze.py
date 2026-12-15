@@ -142,7 +142,7 @@ def test_platzangaben_in_der_config():
     pa = {k: v for k, v in cfg["platzangaben"].items() if not k.startswith("_")}
     assert set(pa) == {p["icao"] for p in plaetze}                       # alle Plaetze, kein Platz fehlt oder ist zu viel
     for icao, a in pa.items():
-        assert set(a) == {"ppr", "telefon", "zeiten", "homepage", "sprit", "stand", "oeffnung"}, icao
+        assert set(a) == {"ppr", "telefon", "zeiten", "homepage", "stand", "oeffnung"}, icao
         assert a["ppr"] in ("", "ja", "nein", "auf Anfrage"), icao
         assert a["homepage"] == "" or re.fullmatch(r"https://[^\s<>\"']+", a["homepage"]), icao
         assert a["stand"] == "" or re.fullmatch(r"\d{4}-\d{2}-\d{2}", a["stand"]), icao
