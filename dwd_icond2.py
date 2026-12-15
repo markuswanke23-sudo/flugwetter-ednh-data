@@ -337,10 +337,10 @@ def main():
 
     ntm = None
     prev_ntm = (prev or {}).get("notams") if isinstance(prev, dict) else None
-    if isinstance(prev_ntm, dict) and prev_ntm.get("ok") and prev_ntm.get("stand"):
+    if isinstance(prev_ntm, dict) and prev_ntm.get("ok") and prev_ntm.get("stand") and prev_ntm.get("fmt") == notam.FMT:
         try:
             age_min = (now - datetime.fromisoformat(prev_ntm["stand"].replace("Z", "+00:00"))).total_seconds() / 60.0
-            if 0 <= age_min < 55:
+            if 0 <= age_min < notam.CACHE_MIN:
                 ntm = prev_ntm
         except Exception:  # noqa: BLE001
             pass
