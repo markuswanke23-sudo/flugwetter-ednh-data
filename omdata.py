@@ -57,7 +57,7 @@ def fetch_hourly_gesichert(cfg, out_dir, now):
                 log("Open-Meteo: Abruf zu alt fuer heute, nur Folgetage")
             return data, alt["at"]
         return {}, None
-    if om and (alter is None or alter >= timedelta(hours=1)):        # hoechstens stuendlich neu: schont den Actions-Cache
+    if om and (alter is None or alter >= timedelta(minutes=25)):     # bei jedem 30-min-Lauf frisch halten (verhindert 90+ min Sprung bei einzelnem OM-Ausfall)
         with open(pfad, "w", encoding="utf-8") as f:
             json.dump({"at": iso(now), "icao": icao, "data": om}, f, separators=(",", ":"))
     return om, None
