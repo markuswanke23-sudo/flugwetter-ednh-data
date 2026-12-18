@@ -373,8 +373,8 @@ def build(ctx):
         nk, _, merkmale = nebel.bewerte(cfg, om, sicht_med, rt.nebel_code(cfg, nds),
                                         referenz_dunst=lead <= 3 and any(r["dunst"] for r in refs),
                                         nacht_klar=klar_by_day[lokal_t.date()], vormittag=lokal_t.hour < nebel.VORMITTAG_BIS)
-        if nk < 2 and not (platz_klar_jetzt and lokal_t.date() == heute_lokal) and nebel.haelt_an(cfg, om, t, lokal_t.date() in neblig):
-            nk, merkmale = 2, ["nebliger Morgen, schwacher Wind"]
+        if nk < 1 and not (platz_klar_jetzt and lokal_t.date() == heute_lokal) and nebel.haelt_an(cfg, om, t, lokal_t.date() in neblig):
+            nk, merkmale = 1, ["nebliger Morgen, Auflösung unsicher (schwacher Wind)"]
         if lead <= 1 and platz_klar_jetzt:
             nk = 0
         elif lead <= 1 and nk == 2 and ev.get("vis_floor") is not None and ev["vis_floor"] >= cfg["platzrunde"]["gelb"]["sicht_km"]:
