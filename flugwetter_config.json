@@ -133,7 +133,7 @@
 
   "webcam": {
     "url": "https://flugplatz-bad-woerishofen.kassenvideo.de/webcam.jpg",
-    "tag_sonnenhoehe_grad_min": 3.0,
+    "tag_sonnenhoehe_grad_min": 0.0,
     "tag_helligkeit_min": 60,
     "ref_min_n": 10,
     "ref_perzentil": 90,
