@@ -40,8 +40,9 @@ def test_unvollstaendige_meldung_entfaellt():
 def test_basis_sicht_und_wetter():
     gut = "EDJA 051050Z 08005KT 9999 SCT040 05/01 Q1020"
     assert stufe(meldung("EDJA 051050Z 08005KT 9999 BKN008 05/01 Q1020")) == 2
-    assert stufe(meldung(gut, sicht="2.49")) == 1                  # 4 km
-    assert stufe(meldung(gut, sicht="1.24")) == 2                  # 2 km
+    assert stufe(meldung(gut, sicht="2.49")) == 1                  # 4 km (orange: 1,5..5 km)
+    assert stufe(meldung(gut, sicht="1.24")) == 1                  # 2 km (orange: 1,5..5 km)
+    assert stufe(meldung(gut, sicht="0.80")) == 2                  # ~1,3 km (< 1,5 km: rot)
     assert stufe(meldung(gut, wx="BR")) == 1
     assert stufe(meldung(gut, wx="FG")) == 2
     assert stufe(meldung(gut, wx="-RA")) == 1

@@ -116,7 +116,7 @@ def test_orange_grenze_folgt_der_platzrunde_je_platz():
     soll = {"EDNH": 1200, "EDMK": 1200, "EDMJ": 900, "EDTY": 1400, "EDNG": 1300, "EDMT": 1000, "EDJA": 1200}
     for icao, ft in soll.items():
         c = plaetze.config_for(cfg, orte[icao], [])
-        assert (c["platzrunde"]["gelb"], c["modi"]["vfr"]["gelb"]) == ({"basis_agl_ft": ft, "sicht_km": 3.0},) * 2, icao
+        assert (c["platzrunde"]["gelb"], c["modi"]["vfr"]["gelb"]) == ({"basis_agl_ft": ft, "sicht_km": 1.5},) * 2, icao
         assert c["platzrunde"]["gruen"]["basis_agl_ft"] == 1500 and c["modi"]["nvfr"]["gelb"] == cfg["modi"]["nvfr"]["gelb"]
     assert plaetze.minima_je_platz(cfg, plaetze.load())["EDMJ"]["orange_ft"] == 900
 
