@@ -362,7 +362,9 @@ def main():
         trend_log.save(OUT, verlauf)
     except Exception as e:  # noqa: BLE001
         log("Vorhersage-Verlauf fehlgeschlagen:", e)
-    bew["modelle"] = {"basis": "ICON-D2 bis +48 h, danach ICON-EU", "sicht": vis_quelle}
+    ruc_h = CFG["modell"].get("ruc_stunden", 24)
+    basis_txt = f"ICON-D2-RUC bis +{ruc_h} h, ICON-D2 bis +48 h, danach ICON-EU" if t0r is not None else "ICON-D2 bis +48 h, danach ICON-EU"
+    bew["modelle"] = {"basis": basis_txt, "sicht": vis_quelle}
     flog = jload("forecast_log.json", [])
     try:
         import verify
@@ -428,7 +430,7 @@ def main():
     jsave("icond2.json", doc)
     # Weitere Plaetze erst NACH der EDNH-Datei: ein Fehler oder Zeitabbruch hier laesst EDNH unberuehrt
     try:
-        orte = plaetze.run(CFG, PLAETZE, ctx, d2, eu, t0, t0e, OUT, legacy_fields, compact_hours, vis_cal, T_START)
+        orte = plaetze.run(CFG, PLAETZE, ctx, d2, eu, t0, t0e, OUT, legacy_fields, compact_hours, vis_cal, T_START, ruc=ruc, t0r=t0r)
         edja = ((orte.get("EDJA") or {}).get("bewertung") or {}).get("modi", {}).get("nvfr")
         if edja:                              # NVFR (EDJA) mit den Modelldaten von EDJA statt von EDNH
             doc["bewertung"].setdefault("modi", {})["nvfr"] = edja

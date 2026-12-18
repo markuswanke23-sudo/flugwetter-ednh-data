@@ -115,3 +115,16 @@ def test_merge_ruc_und_compare_entry():
     assert entry["steps"][0]["t"] == "2026-12-18T06:00Z" and entry["steps"][0]["d2_s"] == 3
     assert entry["steps"][0]["ruc_med"] == 3000 and entry["steps"][0]["d2_med"] == 1000
 
+
+def test_plaetze_model_nutzt_ruc_fuer_weitere_plaetze():
+    import plaetze
+    t0_d2 = im.run_time("2026-12-18T03%3A00")
+    t0_ruc = im.run_time("2026-12-18T06%3A00")
+    d2 = {"komplett": True, "model": [{"cells": [900] * 9, "ring": [900] * 4, "plaetze": {"EDJA": [1100] * 13}} for _ in range(32)]}
+    ruc = {"komplett": True, "model": [{"cells": [900] * 9, "ring": [900] * 4, "plaetze": {"EDJA": [3500] * 13}} for _ in range(28)]}
+    _, mod = plaetze._model(d2, {}, t0_d2, None, "EDJA", 1.0, ruc=ruc, t0r=t0_ruc, ruc_h=24)
+    assert mod["lauf"] == "2026-12-18T06:00Z"
+    assert mod["base"]["2026-12-18T06:00Z"][0] == 3500 and mod["ring"]["2026-12-18T06:00Z"][0] == 3500
+    assert mod["base"]["2026-12-19T07:00Z"][0] == 1100
+
+

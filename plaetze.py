@@ -188,14 +188,19 @@ def _vis(cfg, cal, omc):
     return {k: v[0] for k, v in d.items()}, d
 
 
-def _model(d2, eu, t0, t0e, icao, alter_h):
+def _model(d2, eu, t0, t0e, icao, alter_h, ruc=None, t0r=None, ruc_h=24):
     pts = im.point_model(d2["model"], icao)
     base = im.samples_d2(pts, t0)
     if t0e is not None and eu.get("model") and icao in eu["model"][0].get("plaetze", {}):
         d2_end = t0 + timedelta(hours=im.STEPS[-1])
         extra = im.samples_eu(im.point_model(eu["model"], icao, eu=True), t0e, d2_end + timedelta(hours=1))
         base.update({k: v for k, v in extra.items() if k not in base})
-    return pts, {"ring": im.ring_d2(pts, t0), "base": base, "alter_h": alter_h, "incomplete": not d2.get("komplett", True), "lauf": iso(t0)}
+    ring = im.ring_d2(pts, t0)
+    lauf = iso(t0)
+    if t0r is not None and ruc and ruc.get("model") and icao in ruc["model"][0].get("plaetze", {}):
+        im.merge_ruc(base, ring, im.point_model(ruc["model"], icao), t0r, ruc_h)
+        lauf = iso(t0r)
+    return pts, {"ring": ring, "base": base, "alter_h": alter_h, "incomplete": not d2.get("komplett", True), "lauf": lauf}
 
 
 def build_place(ctx_main, cfg_p, p, model, metars, om, ens, cal, omc):
@@ -221,7 +226,7 @@ def vergleichen(ctx, key, stunden, now):
     return trend_log.anwenden(ctx["verlauf"], key, stunden, now, ctx.get("regeln"), None if roh is None else roh.zugriff(ctx, key, now))
 
 
-def document(ctx, bew, now, t0, t0e, hours_legacy, sicht_legacy, compact):
+def document(ctx, bew, now, t0, t0e, hours_legacy, sicht_legacy, compact, t0r=None):
     ic, verlauf = ctx["cfg"]["platz"]["icao"], ctx.get("verlauf")
     nvfr = assess.build_mode(ctx, "nvfr")
     bew["stunden"] = compact(bew["stunden"])
@@ -232,16 +237,18 @@ def document(ctx, bew, now, t0, t0e, hours_legacy, sicht_legacy, compact):
         if verlauf is not None:
             nvfr["vor_stand"] = vergleichen(ctx, f"{ic}:nvfr", nvfr["stunden"], now)
         bew["modi"] = {"nvfr": nvfr}
-    bew["modelle"] = {"basis": "ICON-D2 bis +48 h, danach ICON-EU", "sicht": ctx["vis_quelle"]}
+    ruc_h = ctx["cfg"].get("modell", {}).get("ruc_stunden", 24)
+    basis_txt = f"ICON-D2-RUC bis +{ruc_h} h, ICON-D2 bis +48 h, danach ICON-EU" if t0r is not None else "ICON-D2 bis +48 h, danach ICON-EU"
+    bew["modelle"] = {"basis": basis_txt, "sicht": ctx["vis_quelle"]}
     return {"icao": ctx["cfg"]["platz"]["icao"], "generated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-            "lauf": iso(t0), "eu_lauf": None if t0e is None else iso(t0e), "stunden": hours_legacy, "sicht_stunden": sicht_legacy,
+            "lauf": iso(t0), "ruc_lauf": None if t0r is None else iso(t0r), "eu_lauf": None if t0e is None else iso(t0e), "stunden": hours_legacy, "sicht_stunden": sicht_legacy,
             "bewertung": {"version": 2, "regel_version": ctx.get("regeln"), "erzeugt": iso(now), **bew}}
 
 
-def mittelpunkt(ctx_main, cfg, m, pool, d2, eu, t0, t0e, alter_h, metars, om, cal, omc, compact):
+def mittelpunkt(ctx_main, cfg, m, pool, d2, eu, t0, t0e, alter_h, metars, om, cal, omc, compact, ruc=None, t0r=None):
     """Bewertung der Streckenmitte fuer VFR und NVFR, ohne Ensemble (schont das Kontingent) -> {modus: {stunden, rwy}}"""
     cfg_m = config_for(cfg, m, pool)
-    _, model = _model(d2, eu, t0, t0e, m["icao"], alter_h)
+    _, model = _model(d2, eu, t0, t0e, m["icao"], alter_h, ruc=ruc, t0r=t0r, ruc_h=cfg.get("modell", {}).get("ruc_stunden", 24))
     ctx, _ = build_place(ctx_main, cfg_m, m, model, metars, om, {}, cal, omc)
     out = {}
     for mode, bew in (("vfr", assess.build(ctx)), ("nvfr", assess.build_mode(ctx, "nvfr"))):
@@ -267,7 +274,7 @@ def umland(cfg, orte, now, stunden=15, places=()):
     return out
 
 
-def run(cfg, places, ctx_main, d2, eu, t0, t0e, out_dir, legacy_fields, compact, cal, t_start=None):
+def run(cfg, places, ctx_main, d2, eu, t0, t0e, out_dir, legacy_fields, compact, cal, t_start=None, ruc=None, t0r=None):
     """Rechnet alle Plaetze und schreibt je eine Datei. Fehler bei einem Platz beruehren die anderen und EDNH nicht.
     -> {icao: dokument}"""
     now = ctx_main["now"]
@@ -276,6 +283,9 @@ def run(cfg, places, ctx_main, d2, eu, t0, t0e, out_dir, legacy_fields, compact,
     pts = points(cfg, places)
     pool = station_pool(cfg, places)
     alter_h = (now - t0).total_seconds() / 3600
+    if t0r is not None:
+        alter_h = min(alter_h, (now - t0r).total_seconds() / 3600)
+    ruc_h = cfg.get("modell", {}).get("ruc_stunden", 24)
     ids = ",".join(s["icao"] for s in pool + cfg["stationen"].get("anzeige_nur", []))
     metars, tafs = [], {}
     try:
@@ -305,23 +315,23 @@ def run(cfg, places, ctx_main, d2, eu, t0, t0e, out_dir, legacy_fields, compact,
                 bew, hours, sicht = assess.build(ctx), [], []
             elif p.get("nur_modell"):                 # nur Modellwerte fuer die Umland-Vorschau, keine Bewertung/Datei
                 cfg_p = config_for(cfg, p, pool)
-                d2_pts, model = _model(d2, eu, t0, t0e, ic, alter_h)
+                d2_pts, model = _model(d2, eu, t0, t0e, ic, alter_h, ruc=ruc, t0r=t0r, ruc_h=ruc_h)
                 hours, sicht = legacy_fields({"model": d2_pts}, eu, t0, t0e, {"stunden": []}, _vis(cfg_p, cal, omc[ic])[1], model["base"])
                 out[ic] = {"icao": ic, "stunden": hours, "sicht_stunden": sicht}
                 continue
             else:
                 cfg_p = config_for(cfg, p, pool)
-                d2_pts, model = _model(d2, eu, t0, t0e, ic, alter_h)
+                d2_pts, model = _model(d2, eu, t0, t0e, ic, alter_h, ruc=ruc, t0r=t0r, ruc_h=ruc_h)
                 ctx, vis_full = build_place(main, cfg_p, p, model, metars, om[ic], ens.get(ic) or {}, cal, omc[ic])
                 bew = assess.build(ctx)
                 hours, sicht = legacy_fields({"model": d2_pts}, eu, t0, t0e, bew, vis_full, model["base"])
                 m = mitte_zu.get(ic)
                 if m:
                     try:
-                        bew["mitte"] = mittelpunkt(main, cfg, m, pool, d2, eu, t0, t0e, alter_h, metars, om[m["icao"]], cal, omc[m["icao"]], compact)
+                        bew["mitte"] = mittelpunkt(main, cfg, m, pool, d2, eu, t0, t0e, alter_h, metars, om[m["icao"]], cal, omc[m["icao"]], compact, ruc=ruc, t0r=t0r)
                     except Exception as e:  # noqa: BLE001
                         log(f"Streckenmitte {ic} fehlgeschlagen:", repr(e))
-            doc = document(ctx, bew, now, t0, t0e, hours, sicht, compact)
+            doc = document(ctx, bew, now, t0, t0e, hours, sicht, compact, t0r=t0r)
             _jsave(os.path.join(target, ic + ".json"), doc)
             out[ic] = doc
         except Exception as e:  # noqa: BLE001
