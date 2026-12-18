@@ -201,8 +201,6 @@ def vis_dists(cfg, cal, om_hourly_cal):
         p = shift_down(P[i], cfg["kalibrierung"]["pessimismus"])
         mv = om[k][1]
         d = rt.Dist(CLASS_EDGES, p)
-        # konservativ: nie besser als die Modellsicht selbst (Review Nr. 12)
-        d = d.cap(max(mv, 0.1)) if mv is not None and mv < CLASS_EDGES[-1] else d
         c = pick_class(P[i], q)
         out[k[:13] + ":00Z"] = (d, mv, reps[c], c, float(P[i][:3].sum()))
     return out

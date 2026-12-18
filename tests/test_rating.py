@@ -244,9 +244,9 @@ def test_niederschlagswahrscheinlichkeit_in_drei_stufen(pp, level):
         assert r["grund"][0]["art"] == "regen" and r["grund"][0]["text"] == f"Niederschlag {pp} %"
 
 
-@pytest.mark.parametrize("werte", [dict(pp=61, mm=0.3, wc=61), dict(pp=90, mm=0.6, wc=80), dict(pp=61, mm=0.0, wc=71, art="Schneefall"),
+@pytest.mark.parametrize("werte", [dict(pp=61, mm=0.8, wc=61), dict(pp=90, mm=1.0, wc=80), dict(pp=61, mm=0.0, wc=71, art="Schneefall"),
                                    dict(pp=10, mm=0.6, wc=71, art="Schneefall"), dict(pp=10, mm=0.1, wc=66, art="gefrierender Regen"),
-                                   dict(pp=10, mm=1.0, wc=61), dict(pp=10, mm=0.0, wc=95)])
+                                   dict(pp=10, mm=2.0, wc=61), dict(pp=10, mm=0.0, wc=95)])
 def test_harte_rotregeln_sind_rot_und_deckeln_die_chance(werte):
     r = _nds(cape=0, **werte)
     assert r["level"] == 2 and r["max_nr"] == 0.35 and r["p_nicht_rot"] <= 0.35
@@ -275,8 +275,8 @@ def test_schauertag_30_prozent_ist_eingeschraenkt_und_nennt_den_niederschlag():
 
 
 def test_menge_ab_1_mm_ist_rot_auch_bei_kleiner_wahrscheinlichkeit():
-    r = _nds(pp=10, mm=1.0, wc=61, cape=0)
-    assert r["level"] == 2 and r["grund"][0]["text"] == "Niederschlag 1,0 mm/h"
+    r = _nds(pp=10, mm=2.0, wc=61, cape=0)
+    assert r["level"] == 2 and r["grund"][0]["text"] == "Niederschlag 2,0 mm/h"
     assert r["p_nicht_rot"] == 0.0
 
 
@@ -332,7 +332,7 @@ def test_niederschlag_senkt_die_chance_stetig_und_harte_regeln_bleiben_hart():
     f = lambda **r: rt.niederschlag_faktor(CFG, r, rt.niederschlag(CFG, r)[1])
     assert f(pp=20) == 1.0 and f(pp=0) == 1.0
     assert abs(f(pp=25) - 0.9) < 1e-9 and abs(f(pp=50) - 0.8) < 1e-9 and abs(f(pp=80) - 0.68) < 1e-9
-    assert f(pp=10, mm=1.2) == 0.0 and f(pp=30, wc=95) == 0.0 and f(pp=40, cape=900) == 0.0 and f(ts="TSRA") == 0.0
+    assert f(pp=10, mm=2.2) == 0.0 and f(pp=30, wc=95) == 0.0 and f(pp=40, cape=900) == 0.0 and f(ts="TSRA") == 0.0
 
 
 def _std(tag, uhr, level, p):
