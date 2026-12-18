@@ -13,3 +13,4 @@ plaetze/
 roh_laeufe.json.gz
 om_cache.json
 warnungen/*.json
+model_cache_ruc.json

@@ -35,6 +35,7 @@ jobs:
         with:
           path: |
             model_cache.json
+            model_cache_ruc.json
             model_cache_eu.json
             grid_cache.json
             model_partial.json
@@ -57,13 +58,14 @@ jobs:
         with:
           path: |
             model_cache.json
+            model_cache_ruc.json
             model_cache_eu.json
             grid_cache.json
             model_partial.json
             plaetze_cache.json
             roh_laeufe.json.gz
             om_cache.json
-          key: fwcache-${{ hashFiles('model_cache.json', 'model_cache_eu.json', 'grid_cache.json', 'model_partial.json', 'plaetze_cache.json', 'roh_laeufe.json.gz', 'om_cache.json') }}
+          key: fwcache-${{ hashFiles('model_cache.json', 'model_cache_ruc.json', 'model_cache_eu.json', 'grid_cache.json', 'model_partial.json', 'plaetze_cache.json', 'roh_laeufe.json.gz', 'om_cache.json') }}
       - name: Ausgabe pruefen
         id: validate
         if: always() && (steps.calc.outcome == 'success' || steps.calc.outcome == 'failure')

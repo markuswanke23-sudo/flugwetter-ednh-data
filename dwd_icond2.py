@@ -123,21 +123,60 @@ def shadow_ceiling(d2, now):
         log("CEILING-Vergleich fehlgeschlagen (ohne Folgen):", repr(ex))
 
 
-def shadow_ruc(d2, now):
-    """Schattenbetrieb: ICON-D2-RUC-Basis (CLC>=50%) neben ICON-D2 in ruc_compare.json protokollieren (Auswertung: pipeline/auswerten_ruc.py).
-    Hat keinen Einfluss auf die Bewertung; jeder Fehler wird nur geloggt. Einmal je RUC-Lauf; wird ausgelassen, wenn der Lauf schon zu lange dauert."""
+def load_model_ruc(status):
+    """ICON-D2-RUC (stuendlich, 0-27 h) fuer die Wolkenbasis heute. Optional: bei Fehler/Timeout gilt ICON-D2 als Rueckfall."""
+    if not CFG["modell"].get("ruc_aktiv"):
+        return {}
+    cache = jload("model_cache_ruc.json", {})
+    try:
+        if (time.time() - T_START) / 60 > CFG["modell"]["eu_ueberspringen_nach_min"]:
+            log("ICON-D2-RUC uebersprungen (Lauf dauert schon zu lange)")
+            return cache
+        run = im.latest_run_ruc()
+        if cache.get("run") != run or cache.get("bezug") != CFG["modell"].get("basis_bezug") or (cache.get("model") and ("ring" not in cache["model"][0] or not im.has_points(cache["model"]))):
+            log("ICON-D2-RUC-Lauf", run, "- rechne Modell (0-27 h) ...")
+            budget = CFG["modell"].get("ruc_laden_bis_min", 5)
+            im.FRIST = time.time() + budget * 60 if budget else None
+            model = im.compute_model_ruc(run)
+            if im.is_complete(model):
+                cache = {"run": run, "model": model, "komplett": True, "bezug": CFG["modell"].get("basis_bezug")}
+                jsave("model_cache_ruc.json", cache)
+            else:
+                log("ICON-D2-RUC-Lauf", run, "unvollstaendig - nicht gecacht, weiter mit Cache/ICON-D2")
+                status["ruc_unvollstaendig"] = run
+        else:
+            log("ICON-D2-RUC-Lauf unveraendert", run)
+    except im.Zeitbudget as e:
+        log("ICON-D2-RUC-Lauf", run, f"noch nicht vollstaendig ({e}): weiter mit Cache/ICON-D2")
+        status["ruc_vertagt"] = run
+    except Exception as e:  # noqa: BLE001
+        log("ICON-D2-RUC-Abruf fehlgeschlagen, Rueckfall auf ICON-D2:", e)
+    finally:
+        im.FRIST = None
+    return cache
+
+
+def shadow_ruc(d2, now, ruc=None):
+    """Vergleichsprotokoll: ICON-D2-RUC-Basis (CLC>=50%) neben ICON-D2 in ruc_compare.json (Auswertung: pipeline/auswerten_ruc.py).
+    Nutzt ein bereits geladenes RUC-Modell ohne Extra-Download; im reinen Schattenbetrieb (ruc_aktiv=false) laedt es selbst."""
     try:
         if not d2.get("model") or not d2.get("komplett", True):
             return
-        if (time.time() - T_START) / 60 > CFG["modell"]["eu_ueberspringen_nach_min"]:
-            log("RUC-Vergleich ausgelassen (Lauf dauert schon zu lange)")
-            return
-        run_ruc = im.latest_run_ruc()
         logf = jload("ruc_compare.json", [])
-        if any(e.get("run") == run_ruc for e in logf):
-            return
-        budget = CFG["modell"].get("ruc_laden_bis_min", 5)
-        e = im.ruc_shadow(run_ruc, d2["run"], d2["model"], frist=time.time() + budget * 60 if budget else None)
+        if ruc and ruc.get("model") and ruc.get("komplett", True):
+            run_ruc = ruc["run"]
+            if any(e.get("run") == run_ruc for e in logf):
+                return
+            e = im.ruc_compare_entry(run_ruc, ruc["model"], d2["run"], d2["model"])
+        else:
+            if (time.time() - T_START) / 60 > CFG["modell"]["eu_ueberspringen_nach_min"]:
+                log("RUC-Vergleich ausgelassen (Lauf dauert schon zu lange)")
+                return
+            run_ruc = im.latest_run_ruc()
+            if any(e.get("run") == run_ruc for e in logf):
+                return
+            budget = CFG["modell"].get("ruc_laden_bis_min", 5)
+            e = im.ruc_shadow(run_ruc, d2["run"], d2["model"], frist=time.time() + budget * 60 if budget else None)
         if not e:
             log("RUC-Vergleich: keine vollstaendigen Daten")
             return
@@ -204,7 +243,8 @@ def main():
 
     d2 = load_model_d2(status)
     shadow_ceiling(d2, now)
-    shadow_ruc(d2, now)
+    ruc = load_model_ruc(status)
+    shadow_ruc(d2, now, ruc=ruc)
     if not d2.get("model"):
         log("kein ICON-D2-Modell verfuegbar")
         return write_failure(now, prev, "ICON-D2 nicht verfuegbar")
@@ -218,7 +258,15 @@ def main():
         base_samples.update({k: v for k, v in im.samples_eu(eu["model"], t0e, d2_end + timedelta(hours=1)).items() if k not in base_samples})
     model_alter = (now - t0).total_seconds() / 3600
     ring = im.ring_d2(d2["model"], t0)
-    model = {"ring": ring, "base": base_samples, "alter_h": model_alter, "incomplete": not d2.get("komplett", True), "lauf": iso(t0)}
+    t0r = None
+    if ruc.get("model") and ruc.get("komplett", True):
+        tr = im.run_time(ruc["run"])
+        if tr >= t0 and (now - tr).total_seconds() / 3600 <= CFG["betrieb"].get("max_alter_modell_h", 7):
+            im.merge_ruc(base_samples, ring, ruc["model"], tr, CFG["modell"].get("ruc_stunden", 24))
+            t0r = tr
+            model_alter = min(model_alter, (now - tr).total_seconds() / 3600)
+            log("ICON-D2-RUC aktiv fuer die naechsten", CFG["modell"].get("ruc_stunden", 24), "h ab", iso(tr))
+    model = {"ring": ring, "base": base_samples, "alter_h": model_alter, "incomplete": not d2.get("komplett", True), "lauf": iso(t0r or t0)}
 
     # ---- Beobachtungen
     ids = ",".join(s["icao"] for s in CFG["stationen"]["metar"] + CFG["stationen"].get("anzeige_nur", []))
@@ -365,7 +413,7 @@ def main():
     hb = heartbeat(now, prev, t0, t0e, obs, metars, om, vis_d, d2, eu, status, dwd, sat, wcam, ens, om_stand)
     doc = {
         "quelle": "DWD ICON-D2 (opendata.dwd.de)", "generated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),  # UTC, Zeitpunkt des Schreibens: Karte (Stand/Alter) und Worker lesen es
-        "lauf": iso(t0), "stand": iso(now), "eu_lauf": None if t0e is None else iso(t0e),
+        "lauf": iso(t0), "ruc_lauf": None if t0r is None else iso(t0r), "stand": iso(now), "eu_lauf": None if t0e is None else iso(t0e),
         "gitterpunkt": {"lat": CFG["platz"]["lat"], "lon": CFG["platz"]["lon"], "hoehe_m": CFG["platz"]["elev_m"], "zellen": 9},
         "basis_hinweis": "Basis = unterste Modellschicht mit Bedeckung >= 50 % (ft ueber Grund), 3x3-Punkte, Verteilung statt Einzelwert; 9999 = keine bis 8000 ft",
         "basis_guard_aktiv": any(h["basis_guard"] for h in hours_legacy), "metar_basis_ft": bew["deckel"]["basis_ft"],

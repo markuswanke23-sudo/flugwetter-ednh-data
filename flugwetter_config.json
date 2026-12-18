@@ -266,6 +266,8 @@
     "d2_laden_bis_min": 12,
     "eu_laden_bis_min": 18,
     "ceiling_log_tage": 14,
+    "ruc_aktiv": true,
+    "ruc_stunden": 24,
     "ruc_log_tage": 14,
     "ruc_laden_bis_min": 5
   },

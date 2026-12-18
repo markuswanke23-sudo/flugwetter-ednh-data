@@ -92,3 +92,26 @@ def test_auswerten_ruc_kennzahlen_stabilitaet_und_obs():
 
 def test_validate_output_erlaubt_ruc_compare():
     assert "ruc_compare.json" in vo.DATA_FILES
+
+
+def test_merge_ruc_und_compare_entry():
+    t0_d2 = im.run_time("2026-12-18T03%3A00")
+    t0_ruc = im.run_time("2026-12-18T06%3A00")
+    d2_model = [{"cells": [1000] * 9, "ring": [1000] * 4} for _ in range(32)]
+    ruc_model = [{"cells": [3000] * 9, "ring": [3000] * 4} for _ in range(28)]
+
+    base = im.samples_d2(d2_model, t0_d2)
+    ring = im.ring_d2(d2_model, t0_d2)
+    im.merge_ruc(base, ring, ruc_model, t0_ruc, max_h=24)
+
+    # Innerhalb 0..24 h ab RUC-Lauf (06Z..06Z+24h) gilt RUC (3000 ft)
+    assert base["2026-12-18T06:00Z"][0] == 3000 and ring["2026-12-18T06:00Z"][0] == 3000
+    assert base["2026-12-19T06:00Z"][0] == 3000
+    # Danach (+25h = 07Z am Folgetag) bleibt ICON-D2 (1000 ft) erhalten
+    assert base["2026-12-19T07:00Z"][0] == 1000 and ring["2026-12-19T07:00Z"][0] == 1000
+
+    entry = im.ruc_compare_entry("2026-12-18T06%3A00", ruc_model, "2026-12-18T03%3A00", d2_model)
+    assert entry is not None and len(entry["steps"]) == 28
+    assert entry["steps"][0]["t"] == "2026-12-18T06:00Z" and entry["steps"][0]["d2_s"] == 3
+    assert entry["steps"][0]["ruc_med"] == 3000 and entry["steps"][0]["d2_med"] == 1000
+

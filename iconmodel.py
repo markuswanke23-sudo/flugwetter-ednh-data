@@ -566,6 +566,51 @@ def ruc_shadow(run_ruc, d2_run, d2_model, steps=RUC_STEPS, frist=None):
     return {"run": run_ruc, "d2_run": d2_run, "steps": out} if out else None
 
 
+def compute_model_ruc(run):
+    """ICON-D2-RUC (stuendlich, 0..27 h): gleiches Gitter und Format wie compute_model(run)."""
+    cells, hh, clc, extra = _load_fields("ruc", BASE_RUC, run, LEVELS, RUC_STEPS, list(range(66, LEVELS[-1] - 1, -1)), _geometry_d2)
+    out = []
+    for s in RUC_STEPS:
+        sc = [_scan(LEVELS, s, clc, hh, hh[66], c, 13) for c in range(13 * (1 + len(EXTRA)))]
+        e = {"cells": sc[:9], "ring": sc[9:13], "cl_low": extra.get(("CLCL", s)), "cl_tot": extra.get(("CLCT", s))}
+        if EXTRA:
+            e["plaetze"] = {ic: sc[13 * (k + 1):13 * (k + 2)] for k, (ic, _, _) in enumerate(EXTRA)}
+        out.append(e)
+    return out
+
+
+def ruc_compare_entry(run_ruc, ruc_model, d2_run, d2_model):
+    """Vergleichseintrag fuer ruc_compare.json aus bereits geladenen Modellen (ohne zusaetzlichen Download)."""
+    t_ruc = run_time(run_ruc)
+    t_d2 = run_time(d2_run) if d2_run else None
+    out = []
+    for s, m in enumerate(ruc_model):
+        rc = m.get("cells")
+        if not rc or any(v is None for v in rc[:9]):
+            continue
+        t = t_ruc + timedelta(hours=s)
+        rmin, rmed = _stat(rc[:9])
+        d2_s, dmin, dmed = None, None, None
+        if t_d2 is not None and d2_model:
+            idx = int(round((t - t_d2).total_seconds() / 3600))
+            if 0 <= idx < len(d2_model):
+                d2_s = idx
+                dmin, dmed = _stat(d2_model[idx]["cells"][:9])
+        out.append({"t": iso(t), "s": s, "d2_s": d2_s, "ruc_min": rmin, "ruc_med": rmed, "d2_min": dmin, "d2_med": dmed})
+    return {"run": run_ruc, "d2_run": d2_run, "steps": out} if out else None
+
+
+def merge_ruc(base_samples, ring, ruc_model, t0r, max_h=24):
+    """Ueberschreibt die ersten max_h Stunden ab t0r in base_samples und ring mit ICON-D2-RUC; spaetere Stunden bleiben ICON-D2/EU."""
+    limit = iso(t0r + timedelta(hours=max_h))
+    for k, v in samples_d2(ruc_model, t0r).items():
+        if k <= limit and any(x is not None for x in v):
+            base_samples[k] = v
+    for k, v in ring_d2(ruc_model, t0r).items():
+        if k <= limit and any(x is not None for x in v):
+            ring[k] = v
+
+
 def is_complete(model):
     return all(v is not None for m in model for v in m["cells"]) and all(m["cl_low"] is not None for m in model)
 
