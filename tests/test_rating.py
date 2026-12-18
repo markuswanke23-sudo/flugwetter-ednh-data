@@ -361,8 +361,10 @@ def test_nebelscore_klassen():
     k = lambda om, sicht=20.0, code=None, **kw: nebel.bewerte(CFG, om, sicht, code, **kw)[0]
     assert k(_om()) == 0                                                   # enger Spread und schwacher Wind allein reichen nicht
     assert k(_om(), nacht_klar=True, vormittag=True) == 1                  # dazu klare Nacht: erhoeht
-    assert k(_om(t850=5.0), nacht_klar=True, vormittag=True) == 2          # dazu Inversion: hoch
-    assert k(_om(), sicht=3.0) == 2                                        # Spread, Wind, Modellsicht
+    assert k(_om(t850=5.0), nacht_klar=True, vormittag=True) == 1          # 6 Punkte ohne echtes Nebel-Indiz (Sicht 20 km): bleibt erhoeht (Orange)
+    assert k(_om(t850=5.0), sicht=1.0, nacht_klar=True, vormittag=True) == 2  # mit Sicht < 1,5 km: hoch (Rot)
+    assert k(_om(), sicht=3.0) == 1                                        # Spread, Wind, Modellsicht 3 km (>= 1,5 km): erhoeht (Orange)
+    assert k(_om(), sicht=1.2) == 2                                        # Spread, Wind, Modellsicht < 1,5 km: hoch (Rot)
     assert k(_om(t=10.0, td=1.0), sicht=20.0) == 0                         # trocken
     assert k(_om(), code=45) == 2
     assert k(_om(t=6.0, td=2.0), sicht=20.0, code=45) == 1                 # Code, aber gute Sicht und Spread ab 3 K: nur orange
