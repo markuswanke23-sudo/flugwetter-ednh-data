@@ -81,8 +81,8 @@ def test_nebel_score_ohne_echtes_indiz_bleibt_orange():
     # 7 Punkte (Spread 1,3 K + schwacher Wind + Inversion + Modellsicht 3,5 km < 5 km), aber KEIN WW=45, KEIN Umland-Nebel, Sicht >= 1,5 km -> Orange (1)
     k, pts, _ = nebel.bewerte(CFG, om, sicht_km=3.5, code=None, referenz_dunst=False)
     assert pts >= 6 and k == 1
-    # Mit Sicht < 1,5 km oder Umland-Nebel oder WW=45 -> weiterhin Rot (2)
+    # Mit Sicht < 1,5 km oder WW=45 -> weiterhin Rot (2); Umland-Dunst allein reicht nicht fuer Rot am Platz
     assert nebel.bewerte(CFG, om, sicht_km=1.2, code=None, referenz_dunst=False)[0] == 2
-    assert nebel.bewerte(CFG, om, sicht_km=3.5, code=None, referenz_dunst=True)[0] == 2
+    assert nebel.bewerte(CFG, om, sicht_km=3.5, code=None, referenz_dunst=True)[0] == 1
     assert nebel.bewerte(CFG, om, sicht_km=3.5, code=45, referenz_dunst=False)[0] == 2
 

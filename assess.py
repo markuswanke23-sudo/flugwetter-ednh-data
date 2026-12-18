@@ -377,6 +377,9 @@ def build(ctx):
             nk, merkmale = 2, ["nebliger Morgen, schwacher Wind"]
         if lead <= 1 and platz_klar_jetzt:
             nk = 0
+        elif lead <= 1 and nk == 2 and ev.get("vis_floor") is not None and ev["vis_floor"] >= cfg["platzrunde"]["gelb"]["sicht_km"]:
+            nk = 1
+            merkmale = [f"Webcam belegt ≥ {ev['vis_floor']:.1f} km Sicht, Modell warnt vor Nebel".replace(".", ",")] + merkmale
         elif nk == 2 and platz_klar_jetzt and lokal_t.date() == heute_lokal and lead <= cfg["platzrunde"]["nebel"].get("klar_deckel_lead_h", 4) and not any(r["dunst"] for r in refs):
             nk = 1
             merkmale = ["Platz aktuell frei, Modell warnt vor Nebel"] + merkmale
