@@ -25,10 +25,12 @@ from fwconfig import M2FT, NONE_FT
 from fwutil import floor_hour, iso
 
 BASE = "https://opendata.dwd.de/weather/nwp/v1/m/icon-d2/p/"
+BASE_RUC = "https://opendata.dwd.de/weather/nwp/v1/m/icon-d2-ruc/p/"
 BASE_EU = "https://opendata.dwd.de/weather/nwp/v1/m/icon-eu/p/"
 EU_LEVELS = list(range(74, 54, -1))                                  # Schichten 74 (unten) .. 55 (~8500 ft ueber Grund)
 EU_STEPS = list(range(36, 79)) + list(range(81, 121, 3))             # stuendlich bis +78 h, danach 3-stuendlich
 STEPS = list(range(0, 49))
+RUC_STEPS = list(range(0, 28))                                       # ICON-D2-RUC: stuendlich 0..27 h
 LEVELS = list(range(65, 39, -1))                                     # Schichten 65 (unten) .. 40 (~8100 ft ueber Grund)
 LAT, LON = 48.01, 10.60
 HOEHEN = None               # Platzhoehen (m) je Platz in der Reihenfolge Hauptplatz + EXTRA; None = Basis ueber Modellgelaende
@@ -495,6 +497,73 @@ def ceiling_shadow(run, model, steps=STEPS):
         kmin, kmed = _stat(ceil)
         out.append({"s": s, "clc_min": cmin, "clc_med": cmed, "ceil_min": kmin, "ceil_med": kmed})
     return {"run": run, "steps": out} if out else None
+
+
+# ------------------------------------------------------------------ Schattenvergleich: ICON-D2-RUC (NICHT in der Bewertung)
+def latest_run_ruc():
+    p = BASE_RUC + "CLC/lvt1/150/lv1/65/r/"
+    for run in reversed(sorted(x for x in hrefs(p) if x.startswith("20"))):
+        try:
+            if "PT027H00M.grib2" in hrefs(f"{p}{run}s/"):
+                return run.rstrip("/")
+        except Exception:  # noqa: BLE001
+            continue
+    raise RuntimeError("kein vollstaendiger ICON-D2-RUC-Lauf")
+
+
+def ruc_shadow(run_ruc, d2_run, d2_model, steps=RUC_STEPS, frist=None):
+    """Schattenvergleich: ICON-D2-RUC-Basis (CLC >= 50 % an den 9 EDNH-Kernpunkten) neben ICON-D2.
+    Nutzt den bestehenden d2-Gitter-Cache (identisches 542.040-Punkte-Gitter); fliesst NICHT in die Bewertung ein.
+    -> {'run', 'd2_run', 'steps': [{'t', 's', 'd2_s', 'ruc_min', 'ruc_med', 'd2_min', 'd2_med'}]} oder None."""
+    e = _jload(GRID_FILE, {}).get("d2")
+    if not e or not e.get("cells") or "66" not in e.get("hhl", {}):
+        return None
+    cells = np.array(e["cells"][:9])
+    hh = {int(l): np.array(v[:9]) for l, v in e["hhl"].items()}
+    hh_ground = hh[66]
+    n = e["n"]
+    aborted = threading.Event()
+
+    def load_step(s):
+        if aborted.is_set() or (frist is not None and time.time() >= frist):
+            aborted.set()
+            return s, None
+        found = np.zeros(9, dtype=bool)
+        clc = {}
+        for l in LEVELS:
+            if aborted.is_set() or (frist is not None and time.time() >= frist):
+                aborted.set()
+                return s, None
+            v = cells_at(f"CLC/lvt1/150/lv1/{l}/r/{run_ruc}/s/PT{s:03d}H00M.grib2", cells, BASE_RUC, n)
+            clc[(l, s)] = v
+            if v is None:
+                return s, None
+            found |= np.asarray(v) >= 50.0
+            if found.all():
+                break
+        return s, [_scan(LEVELS, s, clc, hh, hh_ground, c, 9) for c in range(9)]
+
+    with ThreadPoolExecutor(max_workers=THREADS) as ex:
+        got = dict(ex.map(load_step, steps))
+    if aborted.is_set():
+        return None
+    t_ruc = run_time(run_ruc)
+    t_d2 = run_time(d2_run) if d2_run else None
+    out = []
+    for s in steps:
+        rc = got.get(s)
+        if not rc or any(v is None for v in rc):
+            continue
+        t = t_ruc + timedelta(hours=s)
+        rmin, rmed = _stat(rc)
+        d2_s, dmin, dmed = None, None, None
+        if t_d2 is not None and d2_model:
+            idx = int(round((t - t_d2).total_seconds() / 3600))
+            if 0 <= idx < len(d2_model):
+                d2_s = idx
+                dmin, dmed = _stat(d2_model[idx]["cells"][:9])
+        out.append({"t": iso(t), "s": s, "d2_s": d2_s, "ruc_min": rmin, "ruc_med": rmed, "d2_min": dmin, "d2_med": dmed})
+    return {"run": run_ruc, "d2_run": d2_run, "steps": out} if out else None
 
 
 def is_complete(model):

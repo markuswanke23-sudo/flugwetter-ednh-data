@@ -16,7 +16,7 @@
     "gelb":  { "basis_agl_ft": 1200, "sicht_km": 3.0 },
     "nebel": { "_hinweis": "Punktescore je Stunde (nebel.py): ab hoch_ab nicht fliegbar, ab mittel_ab hoechstens eingeschraenkt und Chance fliegbar halbiert. Wettercode 45/48 zaehlt als hoch, ausser Sicht >= sicht_km und Spread >= code_ohne_sicht_spread_k (dann mittel).", "wettercodes": [45, 48], "p_nicht_rot_max": 0.3,
       "punkte": { "spread_eng": 3, "spread": 1, "wind": 1, "klare_nacht": 1, "inversion": 1, "sicht": 2, "code": 2, "referenz": 0 }, "hoch_ab": 6, "mittel_ab": 5,
-      "spread_eng_k": 1.5, "spread_k": 3.0, "wind_kt": 4, "klar_wolken_pct": 30, "sicht_km": 5.0, "code_ohne_sicht_spread_k": 3.0, "aufloesung_fruehestens_uhr": 12 },
+      "spread_eng_k": 1.5, "spread_k": 3.0, "wind_kt": 4, "klar_wolken_pct": 30, "sicht_km": 5.0, "code_ohne_sicht_spread_k": 3.0, "aufloesung_fruehestens_uhr": 12, "klar_deckel_lead_h": 4 },
     "wind": { "seitenwind_gut_kt": 10, "seitenwind_kt": 15, "boeen_gut_kt": 20, "boeen_kt": 25, "spanne_gut_kt": 10, "spanne_kt": 12, "ensemble_anteil_status": 0.5, "abwertung_faktor": 1.0, "hinweis_ab_anteil": 0.2, "ensemble_max_alter_h": 12 },
     "niederschlag": { "_hinweis": "Wahrscheinlichkeit bis gut_bis_pct gut, darueber eingeschraenkt; ueber eingeschraenkt_bis_pct nur zusammen mit Menge ab niederschlag_rot_mit_pop_mm_h, mit Schnee/gefrierendem Niederschlag/Gewitter oder wenn Basis/Sicht schon eingeschraenkt sind nicht fliegbar; Menge ab rot_ab_mm_h nicht fliegbar; harte Rotregeln deckeln p_nicht_rot bei p_nicht_rot_max_hart; Gewitter (Wettercode 95-99 oder CAPE ab gewitter_cape_ab_jkg bei Niederschlag ab gewitter_cape_ab_pct %) nicht fliegbar. Gefrierender Niederschlag (gefrierend_wettercodes) immer nicht fliegbar; Schnee und Schneeregen mindestens eingeschraenkt, ab schnee_rot_ab_mm_h (Wasseraequivalent) nicht fliegbar. Bis art_temp_bis_c ergibt auch der Schneefall des Modells die Art. schauer_korrelation: Fensterchance rechnet mit P(trocken) = Produkt(1 - PoP) hoch n^-schauer_korrelation (0,5 = 1/Wurzel n; 0 = unabhaengig).",
       "gut_bis_pct": 20, "eingeschraenkt_bis_pct": 60, "rot_ab_mm_h": 1.0, "niederschlag_rot_mit_pop_mm_h": 0.3, "p_nicht_rot_max_hart": 0.35, "gewitter_wettercode_ab": 95, "gewitter_wettercode_bis": 99, "gewitter_cape_ab_jkg": 500, "gewitter_cape_ab_pct": 30, "pop_abzug_faktor": 0.4,
@@ -265,7 +265,9 @@
     "_hinweis_frist": "Ein neuer Modelllauf wird hoechstens bis zu diesen Minuten nach Laufbeginn geladen (nur wenn ein frueherer vorliegt); danach wird mit dem frueheren veroeffentlicht und beim naechsten Lauf weitergeladen.",
     "d2_laden_bis_min": 12,
     "eu_laden_bis_min": 18,
-    "ceiling_log_tage": 14
+    "ceiling_log_tage": 14,
+    "ruc_log_tage": 14,
+    "ruc_laden_bis_min": 5
   },
 
   "dichtehoehe": { "gelb_ueber_platz_ft": 1500, "rot_ueber_platz_ft": 3000 },

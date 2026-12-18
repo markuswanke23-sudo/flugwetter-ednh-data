@@ -88,12 +88,14 @@ def local_evidence(ctx):
             if wc.get("blauer_himmel"):
                 base_for.append({"quelle": "webcam", "text": f"Webcam: blauer Himmel sichtbar, keine tiefe Bewölkung ({al if al is not None else '?'} min alt)", "alter_min": al})
             k = wc.get("sicht_klasse")
-            if wc.get("absolut") and wc.get("nur_untergrenze") and wc.get("sicht_min_km"):
+            if wc.get("absolut") and wc.get("nur_untergrenze") and wc.get("sicht_min_km") and wc["sicht_min_km"] < cfg["platzrunde"]["gruen"]["sicht_km"]:
                 vis_floor = max(vis_floor or 0.0, wc["sicht_min_km"])
                 notes.append(f"Webcam: Ziel {wc.get('ziel_name') or ''} in {wc.get('ziel_km')} km klar erkennbar → Sicht mindestens ca. {wc['sicht_min_km']} km (Untergrenze, {al if al is not None else '?'} min alt); kein Beleg für ≥ 5 km")
             elif k and wc.get("absolut"):
                 txt = f"Webcam: Fernsicht {k} km ({wc.get('konfidenz', 'mittel')}, Ziel {wc.get('ziel_km')} km, {al if al is not None else '?'} min alt)"
                 if k in (">8", "5-8"):
+                    if wc.get("sicht_min_km"):
+                        vis_floor = max(vis_floor or 0.0, wc["sicht_min_km"])
                     vis_for.append({"quelle": "webcam", "text": txt, "alter_min": al})
                 else:
                     against.append({"quelle": "webcam", "text": txt, "aspekt": "sicht", "alter_min": al})
@@ -364,15 +366,20 @@ def build(ctx):
         # Nebelrisiko (nebel.py): Punktescore; Belege am Platz (Webcam, eigene Meldung) gehen in den ersten zwei Stunden vor
         sicht_med = None if vd is None else vd.quantile(0.5)
         lokal_t = t.astimezone(BERLIN)
+        heute_lokal = now.astimezone(BERLIN).date()
+        platz_klar_jetzt = bool(ev["vis_gate"] or (own is not None and own_vis is not None and own_vis >= cfg["platzrunde"]["nebel"]["sicht_km"] and not own["fog"]))
         if lokal_t.date() not in klar_by_day:
             klar_by_day[lokal_t.date()] = nebel.klare_nacht(cfg, ctx.get("om") or {}, t)
         nk, _, merkmale = nebel.bewerte(cfg, om, sicht_med, rt.nebel_code(cfg, nds),
                                         referenz_dunst=lead <= 3 and any(r["dunst"] for r in refs),
                                         nacht_klar=klar_by_day[lokal_t.date()], vormittag=lokal_t.hour < nebel.VORMITTAG_BIS)
-        if nk < 2 and nebel.haelt_an(cfg, om, t, lokal_t.date() in neblig):
+        if nk < 2 and not (platz_klar_jetzt and lokal_t.date() == heute_lokal) and nebel.haelt_an(cfg, om, t, lokal_t.date() in neblig):
             nk, merkmale = 2, ["nebliger Morgen, schwacher Wind"]
-        if lead <= 1 and (ev["vis_gate"] or (own is not None and own_vis is not None and own_vis >= cfg["platzrunde"]["nebel"]["sicht_km"] and not own["fog"])):
+        if lead <= 1 and platz_klar_jetzt:
             nk = 0
+        elif nk == 2 and platz_klar_jetzt and lokal_t.date() == heute_lokal and lead <= cfg["platzrunde"]["nebel"].get("klar_deckel_lead_h", 4) and not any(r["dunst"] for r in refs):
+            nk = 1
+            merkmale = ["Platz aktuell frei, Modell warnt vor Nebel"] + merkmale
         if nk == 2 and lokal_t.hour < nebel.VORMITTAG_BIS and not night_dunkel(night):
             neblig.add(lokal_t.date())
         # ohne Wind oder Niederschlag keine Stufe besser als vorher: die Stunde wird grau, Rot bleibt (rating.bewerten)

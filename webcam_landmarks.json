@@ -27,6 +27,18 @@
    ],
    "entfernung_km": null,
    "bestaetigt": false
+  },
+  {
+   "name": "Erstes Haus neben Wald (1,0 km)",
+   "roi": [
+    1540,
+    415,
+    1880,
+    465
+   ],
+   "entfernung_km": 1.0,
+   "bestaetigt": true,
+   "quelle": "Angabe Betreiber 2026-12-18: ca. 1,0 km bis zum ersten Haus rechts neben dem Wald; ROI am Tagbild 2026-12-18 geprueft (ohne Vordergrund)"
   }
  ],
  "himmel": {

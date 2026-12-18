@@ -123,6 +123,33 @@ def shadow_ceiling(d2, now):
         log("CEILING-Vergleich fehlgeschlagen (ohne Folgen):", repr(ex))
 
 
+def shadow_ruc(d2, now):
+    """Schattenbetrieb: ICON-D2-RUC-Basis (CLC>=50%) neben ICON-D2 in ruc_compare.json protokollieren (Auswertung: pipeline/auswerten_ruc.py).
+    Hat keinen Einfluss auf die Bewertung; jeder Fehler wird nur geloggt. Einmal je RUC-Lauf; wird ausgelassen, wenn der Lauf schon zu lange dauert."""
+    try:
+        if not d2.get("model") or not d2.get("komplett", True):
+            return
+        if (time.time() - T_START) / 60 > CFG["modell"]["eu_ueberspringen_nach_min"]:
+            log("RUC-Vergleich ausgelassen (Lauf dauert schon zu lange)")
+            return
+        run_ruc = im.latest_run_ruc()
+        logf = jload("ruc_compare.json", [])
+        if any(e.get("run") == run_ruc for e in logf):
+            return
+        budget = CFG["modell"].get("ruc_laden_bis_min", 5)
+        e = im.ruc_shadow(run_ruc, d2["run"], d2["model"], frist=time.time() + budget * 60 if budget else None)
+        if not e:
+            log("RUC-Vergleich: keine vollstaendigen Daten")
+            return
+        e["logged"] = iso(now)
+        cut = iso(now - timedelta(days=CFG["modell"].get("ruc_log_tage", 14)))
+        logf = [x for x in logf if x.get("logged", "") >= cut] + [e]
+        jsave("ruc_compare.json", logf)
+        log("RUC-Vergleich geloggt:", run_ruc, "vs", d2["run"], len(e["steps"]), "Schritte")
+    except Exception as ex:  # noqa: BLE001
+        log("RUC-Vergleich fehlgeschlagen (ohne Folgen):", repr(ex))
+
+
 def load_model_eu(status=None, t_start=None):
     """ICON-EU nur ab Stunde d2_ende noetig. Hat ICON-D2 in diesem Lauf schon laenger als 'eu_ueberspringen_nach_min' gebraucht, wird ein
     neuer EU-Lauf ausgelassen (alter Cache bleibt; der naechste, dann schnelle Lauf holt ihn), damit der Gesamtlauf nicht ausufert."""
@@ -177,6 +204,7 @@ def main():
 
     d2 = load_model_d2(status)
     shadow_ceiling(d2, now)
+    shadow_ruc(d2, now)
     if not d2.get("model"):
         log("kein ICON-D2-Modell verfuegbar")
         return write_failure(now, prev, "ICON-D2 nicht verfuegbar")

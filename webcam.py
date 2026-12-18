@@ -26,7 +26,9 @@ DEFAULT_LANDMARKS = {
     "fern": [
         {"name": "Waldrand links (nah)", "roi": [860, 400, 1060, 540], "entfernung_km": 0.635, "bestaetigt": True,
          "quelle": "Angabe Betreiber 2026-12-08: ca. 635 m bis zum linken Rand des Waldes; ROI aus Nachtbild geschaetzt, bitte am Tagbild pruefen"},
-        {"name": "Horizontband rechts (Kandidat: Ortschaft/Huegelkette)", "roi": [1500, 400, 1920, 540], "entfernung_km": None, "bestaetigt": False}
+        {"name": "Horizontband rechts (Kandidat: Ortschaft/Huegelkette)", "roi": [1500, 400, 1920, 540], "entfernung_km": None, "bestaetigt": False},
+        {"name": "Erstes Haus neben Wald (1,0 km)", "roi": [1540, 415, 1880, 465], "entfernung_km": 1.0, "bestaetigt": True,
+         "quelle": "Angabe Betreiber 2026-12-18: ca. 1,0 km bis zum ersten Haus rechts neben dem Wald; ROI am Tagbild 2026-12-18 geprueft (ohne Vordergrund)"}
     ],
     "himmel": {"roi": [900, 40, 1920, 380]},
     "maskiert": [{"name": "Hallenwand/Terrasse (nah)", "roi": [0, 0, 900, 1080]}],
