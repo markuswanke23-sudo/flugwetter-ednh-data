@@ -18,15 +18,16 @@
    "quelle": "Angabe Betreiber 2026-12-08: ca. 635 m bis zum linken Rand des Waldes; ROI aus Nachtbild geschaetzt, bitte am Tagbild pruefen"
   },
   {
-   "name": "Horizontband rechts (Kandidat: Ortschaft/Huegelkette)",
+   "name": "Höhenrücken / Strommast rechts (1,6 km)",
    "roi": [
-    1500,
-    400,
-    1920,
-    540
+    1580,
+    418,
+    1900,
+    438
    ],
-   "entfernung_km": null,
-   "bestaetigt": false
+   "entfernung_km": 1.6,
+   "bestaetigt": true,
+   "quelle": "Angabe Betreiber 2026-12-19: ca. 1,6 km bis Strommast/Hoehenruecken rechts hinter den Haeusern; ROI am Tagbild 2026-12-19 geprueft"
   },
   {
    "name": "Erstes Haus neben Wald (1,0 km)",

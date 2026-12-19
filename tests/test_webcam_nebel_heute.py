@@ -105,3 +105,9 @@ def test_webcam_reference_nutzt_nachbar_sonnenhoehen_bin():
     assert val is not None and n == 5
 
 
+def test_webcam_1600m_landmarke_belegt_ueber_8_km():
+    c = webcam._claim([(0.95, {"name": "Hoehenruecken (1,6 km)", "entfernung_km": 1.6, "bestaetigt": True})], CFG["webcam"])
+    assert c["sicht_min_km"] == 8.0 and c["sicht_klasse"] == ">8"
+
+
+

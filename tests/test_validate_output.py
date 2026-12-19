@@ -78,7 +78,7 @@ def test_workflow_stagt_nur_daten_und_hat_keine_tests_im_datenlauf():
     assert "steps.calc.outcome == 'success' || steps.calc.outcome == 'failure'" in y
     assert "validate_output.py" in y and ".stage_list" in y
     assert "pytest" not in y                                            # Tests laufen in tests.yml (push/PR), nicht alle 30 min
-    assert "actions/cache/restore@v4" in y and "actions/cache/save@v4" in y
+    assert "actions/cache/restore@v6" in y and "actions/cache/save@v6" in y
 
 
 def test_workflow_veroeffentlicht_bei_cloudflare_und_hat_nur_einen_alarmweg():

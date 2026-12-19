@@ -127,3 +127,18 @@ def test_regen_wahrscheinlichkeit_gegen_metar_wetter():
     z = {x["bucket"]: x for x in r["zeilen"]}
     assert r["n"] == 2 and z["21-40"]["gemeldet"] == 25 and z["81-100"]["gemeldet"] == 100       # Vorlauf 0 zaehlt nicht
     assert kb.regen_auswerten(flog, 2)["zeilen"][1]["gemeldet"] is None
+
+
+def test_sicht_kalibrierung_inversion_und_gewichte():
+    import numpy as np
+    import visibility as vis
+    f1 = vis.feats(2.0, 1.0, 90, 5, 20, 100, 9, 8.0, t850=5.0)
+    f2 = vis.feats(2.0, 1.0, 90, 5, 20, 100, 9, 8.0, t850=None)
+    assert len(f1) == vis.NFEAT == 10 and f1[-1] == pytest.approx(0.3) and f2[-1] == 0.0
+    # Staerker gewichtete Klasse dominiert die Vorhersage
+    X = np.array([f1] * 10 + [f1] * 10)
+    y = np.array([5] * 10 + [0] * 10)
+    m = vis.fit_softmax(X, y, weights=[1.0] * 10 + [0.2] * 10, iters=300)
+    p = vis.predict_p(m, [f1])[0]
+    assert p[5] > p[0]
+

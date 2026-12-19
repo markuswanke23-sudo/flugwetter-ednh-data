@@ -271,7 +271,13 @@ def test_grenzwerte_innerhalb_einer_klasse_behalten_den_abschlag():
 def test_schauertag_30_prozent_ist_eingeschraenkt_und_nennt_den_niederschlag():
     r = _nds(pp=30, mm=0.2, wc=80, cape=150)
     assert (r["level"], r["grund"][0]["text"]) == (1, "Niederschlag 30 %")
-    assert r["p_gruen"] == 0.0 and r["p_nicht_rot"] == 0.9 and r["niederschlag_pct"] == 30      # 1 - 0,4 x 30 %
+    assert r["p_gruen"] == 0.7 and r["p_nicht_rot"] == 0.9 and r["niederschlag_pct"] == 30      # stetig 1 - PoP bzw. 1 - 0,4 x PoP
+
+
+def test_wind_ensemble_p_gruen_stetig_ohne_nullsprung():
+    ens = [(5, 8, 263)] * 4 + [(15, 22, 263)] * 6                                               # 60 % ueber Gelbgrenze -> stufe 1, aber pg = 0,4
+    pg, pn, stufe, *_ = rt.wind_probs(CFG, 5, 8, 263, ens=ens, ens_zaehlt=True)
+    assert stufe == 1 and pg == pytest.approx(0.4) and pn == pytest.approx(1.0)
 
 
 def test_menge_ab_1_mm_ist_rot_auch_bei_kleiner_wahrscheinlichkeit():

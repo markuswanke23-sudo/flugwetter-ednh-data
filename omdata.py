@@ -12,7 +12,7 @@ HOEHENWIND_HPA = (925, 900, 850, 800)          # Druckniveaus fuer den Scherungs
 OM_VARS = ("temperature_2m,dew_point_2m,relative_humidity_2m,wind_speed_10m,wind_gusts_10m,wind_direction_10m,cloud_cover_low,cloud_cover,"
            "shortwave_radiation,precipitation_probability,precipitation,snowfall,weather_code,cape,pressure_msl,freezing_level_height,temperature_850hPa,"
            + ",".join(f"wind_speed_{p}hPa,wind_direction_{p}hPa" for p in HOEHENWIND_HPA))
-CAL_VARS = "temperature_2m,dew_point_2m,relative_humidity_2m,wind_speed_10m,cloud_cover_low,shortwave_radiation,visibility"
+CAL_VARS = "temperature_2m,dew_point_2m,relative_humidity_2m,wind_speed_10m,cloud_cover_low,shortwave_radiation,visibility,temperature_850hPa"
 
 
 def _hours(j):

@@ -18,10 +18,10 @@ jobs:
     steps:
       # Neuesten Stand des Zweigs holen, nicht den beim Ausloesen: ein wartender Lauf haette sonst den Daten-Commit seines
       # Vorgaengers nicht und koennte seine Daten nicht speichern (Rebase-Konflikt).
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.ref_name }}
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
           cache: pip
@@ -31,7 +31,8 @@ jobs:
       # Ebenso die Rohstundenwerte der letzten 36 h (roh_laeufe.json.gz, fuer die Pfeile nach Regelaenderungen).
       # Schluessel = Inhaltshash: gespeichert wird nur, wenn sich etwas geaendert hat; restore-keys holt den juengsten Stand.
       - name: Zwischenspeicher laden
-        uses: actions/cache/restore@v4
+        id: cache_restore
+        uses: actions/cache/restore@v6
         with:
           path: |
             model_cache.json
@@ -53,8 +54,8 @@ jobs:
         timeout-minutes: 35       # bei Zeitueberschreitung gilt der Schritt als fehlgeschlagen: Teil-Checkpoint wird trotzdem gesichert
       # Auch nach einem Abbruch/Fehler sichern (Teil-Checkpoint spart beim naechsten Lauf Rechenzeit).
       - name: Zwischenspeicher sichern
-        if: always() && (steps.calc.outcome == 'success' || steps.calc.outcome == 'failure')
-        uses: actions/cache/save@v4
+        if: always() && (steps.calc.outcome == 'success' || steps.calc.outcome == 'failure') && steps.cache_restore.outputs.cache-matched-key != format('fwcache-{0}', hashFiles('model_cache.json', 'model_cache_ruc.json', 'model_cache_eu.json', 'grid_cache.json', 'model_partial.json', 'plaetze_cache.json', 'roh_laeufe.json.gz', 'om_cache.json'))
+        uses: actions/cache/save@v6
         with:
           path: |
             model_cache.json

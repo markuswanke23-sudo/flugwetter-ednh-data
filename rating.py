@@ -256,7 +256,7 @@ def wind_probs(cfg, w, g, dirdeg, ens=None, obs=None, ens_zaehlt=True):
             text = f"{int(round(100 * p))} % der Ensemble-Mitglieder über der {'Rot' if rot else 'Gelb'}grenze (Seitenwind/Böen)"
     stufe = max(basis, ens_stufe)
     abwertung = 1 - wc["abwertung_faktor"] * p_rot if ens_zaehlt and p_rot is not None else 1.0
-    pg = (1.0 if stufe == 0 else 0.0) * abwertung
+    pg = (1.0 - p_gelb if ens_zaehlt and p_gelb is not None else 1.0) if basis == 0 else 0.0
     pn = (1.0 if basis <= 1 else 0.0) * abwertung
     info = {"basis_stufe": basis, "ens_stufe": ens_stufe, "zaehlt": ens_zaehlt, "p_gelb": p_gelb, "p_rot": p_rot,
             "pn_basis": 1.0 if basis <= 1 else 0.0, "spanne": werte_modell["spanne"], "text": text}
@@ -368,6 +368,16 @@ def eingaben(cfg, h):
         if h.get(key):
             e[key] = True
     return e
+
+
+def niederschlag_gruen_faktor(r, stufe_nds):
+    """Stetiger Faktor auf p_gruen bei Niederschlag: 1 bei Gruen, 0 bei Rot/Schnee, bei Orange (Regen-PoP) stetig 1 - PoP."""
+    if stufe_nds == 0:
+        return 1.0
+    if stufe_nds >= 2 or (r or {}).get("art") in SCHNEE:
+        return 0.0
+    pp = (r or {}).get("pp")
+    return max(0.0, 1.0 - pp / 100.0) if pp is not None else 0.0
 
 
 def niederschlag_faktor(cfg, r, gruende):
@@ -507,7 +517,8 @@ def bewerten(cfg, e, wind_fertig=None):
     schlecht = nebel == 2 or any(p is not None and p < st["p_nicht_rot_min"] for p in (pbg, pvg))
     stufe_nds, gruende_nds = niederschlag(cfg, e.get("r"), schlecht)
     f_nds = niederschlag_faktor(cfg, e.get("r"), gruende_nds)
-    p_green = gemeinsam(cfg, pbg, pvg, pwg, float(stufe_nds == 0))
+    f_nds_g = niederschlag_gruen_faktor(e.get("r"), stufe_nds)
+    p_green = gemeinsam(cfg, pbg, pvg, pwg, f_nds_g)
     p_nr = gemeinsam(cfg, pbn, pvn, pwn, f_nds)
     hart = cfg["platzrunde"]["niederschlag"]["p_nicht_rot_max_hart"] if stufe_nds == 2 else None
     if hart is not None:                                   # harte Rotregel: Zahl und Farbe passen zusammen

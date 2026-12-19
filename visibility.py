@@ -12,32 +12,35 @@ from fwutil import iso, parse_iso
 CLASS_EDGES = [1.0, 2.0, 5.0, 8.0, 9.95]                 # km; Klassen: <1, 1-2, 2-5, 5-8, 8-10, >10 (>10 = gedeckelt/zensiert)
 CLASS_LAB = ["<1", "1-2", "2-5", "5-8", "8-10", ">10"]
 REP_DEF = [0.6, 1.5, 3.5, 6.5, 9.0, 10.0]
-CAL_VARS = "temperature_2m,dew_point_2m,relative_humidity_2m,wind_speed_10m,cloud_cover_low,shortwave_radiation,visibility"
+CAL_VARS = "temperature_2m,dew_point_2m,relative_humidity_2m,wind_speed_10m,cloud_cover_low,shortwave_radiation,visibility,temperature_850hPa"
 CAL_FILE = "calibration.json"
-NFEAT = 9
+NFEAT = 10
 
 
 def vclass(km):
     return int(np.searchsorted(CLASS_EDGES, km, side="right"))
 
 
-def feats(t2, td, rh, ws, cl, rad, hour, vis_km):
+def feats(t2, td, rh, ws, cl, rad, hour, vis_km, t850=None):
     sp = min(max(t2 - td, 0.0), 8.0)
     a = 2 * np.pi * hour / 24.0
+    inv = float(np.clip((t850 - t2) / 10.0, -1.0, 1.5)) if t850 is not None else 0.0
     return [sp, sp * sp / 8.0, rh / 100.0, min(ws, 40.0) / 10.0, cl / 100.0, min(rad, 800.0) / 400.0, float(np.sin(a)), float(np.cos(a)),
-            float(np.log(min(max(vis_km, 0.1), 30.0))) / 3.0]
+            float(np.log(min(max(vis_km, 0.1), 30.0))) / 3.0, inv]
 
 
 def om_rows(j):
     """Open-Meteo-Antwort -> {zeitschluessel(YYYY-MM-DDTHH): (features, modellsicht_km)}"""
     h = j["hourly"]
+    t850s = h.get("temperature_850hPa")
     out = {}
     for i, t in enumerate(h["time"]):
         v = [h[k][i] for k in ("temperature_2m", "dew_point_2m", "relative_humidity_2m", "wind_speed_10m", "cloud_cover_low", "shortwave_radiation")]
         if any(x is None for x in v) or h["visibility"][i] is None:
             continue
         vis = h["visibility"][i]
-        out[t[:13]] = (feats(*v, int(t[11:13]), vis / 1000.0), vis / 1000.0)
+        t850 = t850s[i] if t850s and i < len(t850s) else None
+        out[t[:13]] = (feats(*v, int(t[11:13]), vis / 1000.0, t850=t850), vis / 1000.0)
     return out
 
 
@@ -88,15 +91,18 @@ def softmax(z):
     return e / e.sum(axis=1, keepdims=True)
 
 
-def fit_softmax(X, y, K=6, l2=0.02, iters=1500):
-    mu, sd = X.mean(axis=0), X.std(axis=0)
+def fit_softmax(X, y, K=6, l2=0.02, iters=1500, weights=None):
+    w = np.ones(len(X), dtype=float) if weights is None else np.asarray(weights, dtype=float)
+    w_sum = float(w.sum()) or 1.0
+    mu = (X * w[:, None]).sum(axis=0) / w_sum
+    sd = np.sqrt(((X - mu) ** 2 * w[:, None]).sum(axis=0) / w_sum)
     sd[sd < 1e-6] = 1.0
     Xs = np.hstack([np.ones((len(X), 1)), (X - mu) / sd])
     W = np.zeros((Xs.shape[1], K))
     Y = np.eye(K)[y]
     m, v = np.zeros_like(W), np.zeros_like(W)
     for t in range(1, iters + 1):
-        g = Xs.T @ (softmax(Xs @ W) - Y) / len(Xs) + l2 * np.r_[np.zeros((1, K)), W[1:]]
+        g = (Xs * w[:, None]).T @ (softmax(Xs @ W) - Y) / w_sum + l2 * np.r_[np.zeros((1, K)), W[1:]]
         m = 0.9 * m + 0.1 * g
         v = 0.999 * v + 0.001 * g * g
         W -= 0.05 * (m / (1 - 0.9 ** t)) / (np.sqrt(v / (1 - 0.999 ** t)) + 1e-8)
@@ -141,6 +147,8 @@ def fit_calibration(cfg, now, out_dir):
     q = cfg["kalibrierung"]["q_konservativ"]
     X = np.array([r["x"] for r in rows])
     y = np.array([r["cls"] for r in rows])
+    gew = cfg["kalibrierung"].get("gewichte") or {}
+    w = np.array([float(gew.get(r["ic"], 1.0)) for r in rows])
     day = np.array([(datetime.strptime(r["t"], "%Y-%m-%dT%H") - datetime(2026, 1, 1)).days for r in rows])
     reps = []
     for c in range(6):
@@ -152,10 +160,10 @@ def fit_calibration(cfg, now, out_dir):
         te = fold == f
         if te.sum() == 0 or (~te).sum() < 100:
             continue
-        P[te] = predict_p(fit_softmax(X[~te], y[~te]), X[te])
+        P[te] = predict_p(fit_softmax(X[~te], y[~te], weights=w[~te]), X[te])
     mc = np.array([vclass(r["model_km"]) if r["model_km"] is not None else -1 for r in rows])
-    cal = {"fit": iso(now), "nfeat": NFEAT, "klassen": CLASS_LAB, "rep_km": reps, "model": fit_softmax(X, y), "qualitaet_cv14d": quality(rows, P, reps, mc, q),
-           "hinweis": "multinomiale logistische Regression (numpy); Ziel = METAR-Sichtklasse, Prediktoren: Taupunktabstand, rel. Feuchte, Wind, cloud_cover_low, Strahlung, Stunde, Modellsicht (Open-Meteo)"}
+    cal = {"fit": iso(now), "nfeat": NFEAT, "klassen": CLASS_LAB, "rep_km": reps, "model": fit_softmax(X, y, weights=w), "qualitaet_cv14d": quality(rows, P, reps, mc, q),
+           "hinweis": "multinomiale logistische Regression (numpy, stationsgewichtet); Ziel = METAR-Sichtklasse, Prediktoren: Taupunktabstand, rel. Feuchte, Wind, cloud_cover_low, Strahlung, Stunde, Modellsicht (Open-Meteo), Inversionsstaerke (T850-T2m)"}
     with open(f"{out_dir}/{CAL_FILE}", "w", encoding="utf-8") as f:
         json.dump(cal, f, ensure_ascii=False, separators=(",", ":"))
     return cal

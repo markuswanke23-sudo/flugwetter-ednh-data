@@ -83,6 +83,7 @@
   "kalibrierung": {
     "_hinweis": "Sichtkalibrierung (logistische Regression auf Nachbar-METAR). Trefferquote niedrig und zu optimistisch in <2 km: Masse wird um 'pessimismus' eine Klasse nach unten geschoben.",
     "stationen": ["EDJA", "ETSL", "EDMA", "ETHL"],
+    "gewichte": { "EDJA": 1.0, "ETSL": 1.0, "EDMA": 0.4, "ETHL": 0.4 },
     "trainings_tage": 14,
     "pessimismus": 0.05,
     "q_konservativ": 0.4
