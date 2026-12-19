@@ -236,9 +236,9 @@ def _nds(**werte):
                               "nds": werte, "konflikt": [], "blocker": [], "belegt_ok": False})
 
 
-@pytest.mark.parametrize("pp, level", [(0, 0), (20, 0), (21, 1), (30, 1), (60, 1), (61, 1), (90, 1)])
-def test_niederschlagswahrscheinlichkeit_in_drei_stufen(pp, level):
-    r = _nds(pp=pp, mm=0.0, wc=3, cape=0)
+@pytest.mark.parametrize("pp, mm, level", [(0, 0.0, 0), (20, 0.0, 0), (35, 0.0, 0), (36, 0.0, 1), (21, 0.2, 1), (30, 0.2, 1), (60, 0.0, 1), (61, 0.0, 1), (90, 0.0, 1)])
+def test_niederschlagswahrscheinlichkeit_in_drei_stufen(pp, mm, level):
+    r = _nds(pp=pp, mm=mm, wc=3, cape=0)
     assert r["level"] == level
     if level:
         assert r["grund"][0]["art"] == "regen" and r["grund"][0]["text"] == f"Niederschlag {pp} %"
@@ -285,7 +285,8 @@ def test_gewitter_ueber_wettercode_oder_cape_mit_niederschlag():
         r = _nds(**werte)
         assert r["level"] == 2 and r["grund"][0]["art"] == "gewitter", werte
     assert _nds(cape=1500, pp=20)["level"] == 0                       # CAPE ohne Niederschlagsneigung: kein Signal
-    assert _nds(cape=499, pp=30)["level"] == 1
+    assert _nds(cape=499, pp=30, mm=0.2)["level"] == 1
+    assert _nds(cape=499, pp=36)["level"] == 1
 
 
 def test_begrenzendes_kriterium_steht_vorn():
@@ -330,8 +331,8 @@ def test_nebel_in_der_vorhersage_macht_die_stunde_nicht_fliegbar():
 
 def test_niederschlag_senkt_die_chance_stetig_und_harte_regeln_bleiben_hart():
     f = lambda **r: rt.niederschlag_faktor(CFG, r, rt.niederschlag(CFG, r)[1])
-    assert f(pp=20) == 1.0 and f(pp=0) == 1.0
-    assert abs(f(pp=25) - 0.9) < 1e-9 and abs(f(pp=50) - 0.8) < 1e-9 and abs(f(pp=80) - 0.68) < 1e-9
+    assert f(pp=20) == 1.0 and f(pp=0) == 1.0 and f(pp=35) == 1.0
+    assert abs(f(pp=25, mm=0.2) - 0.9) < 1e-9 and abs(f(pp=50) - 0.8) < 1e-9 and abs(f(pp=80) - 0.68) < 1e-9
     assert f(pp=10, mm=2.2) == 0.0 and f(pp=30, wc=95) == 0.0 and f(pp=40, cape=900) == 0.0 and f(ts="TSRA") == 0.0
 
 
@@ -360,8 +361,9 @@ def test_nebelscore_klassen():
     import nebel
     k = lambda om, sicht=20.0, code=None, **kw: nebel.bewerte(CFG, om, sicht, code, **kw)[0]
     assert k(_om()) == 0                                                   # enger Spread und schwacher Wind allein reichen nicht
-    assert k(_om(), nacht_klar=True, vormittag=True) == 1                  # dazu klare Nacht: erhoeht
-    assert k(_om(t850=5.0), nacht_klar=True, vormittag=True) == 1          # 6 Punkte ohne echtes Nebel-Indiz (Sicht 20 km): bleibt erhoeht (Orange)
+    assert k(_om(), nacht_klar=True, vormittag=True) == 0                  # ohne Sicht-/Code-/Umland-Indiz (20 km): bleibt Gruen (nur Hinweis)
+    assert k(_om(t850=5.0), nacht_klar=True, vormittag=True) == 0          # auch mit Inversion bei 20 km Sicht: kein Orange ohne Nebel-Indiz
+    assert k(_om(), nacht_klar=True, vormittag=True, referenz_dunst=True) == 1  # mit Umland-Dunst: erhoeht (Orange)
     assert k(_om(t850=5.0), sicht=1.0, nacht_klar=True, vormittag=True) == 2  # mit Sicht < 1,5 km: hoch (Rot)
     assert k(_om(), sicht=3.0) == 1                                        # Spread, Wind, Modellsicht 3 km (>= 1,5 km): erhoeht (Orange)
     assert k(_om(), sicht=1.2) == 2                                        # Spread, Wind, Modellsicht < 1,5 km: hoch (Rot)

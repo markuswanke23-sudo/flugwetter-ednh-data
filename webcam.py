@@ -90,9 +90,13 @@ def sun_bin(el):
 
 
 def reference(hist, binkey, idx, p, min_n):
-    """p-Perzentil der Kantendichte aus Klarluft-Aufnahmen gleicher Sonnenhoehen-Klasse; (wert, n)."""
+    """p-Perzentil der Kantendichte aus Klarluft-Aufnahmen gleicher Sonnenhoehen-Klasse (Fallback +-5 Grad); (wert, n)."""
     vals = [h.get(f"kante_{idx}") for h in hist if h.get("klarluft") and h.get("bin") == binkey and h.get(f"kante_{idx}") is not None]
     if len(vals) < min_n:
+        nachbar = [h.get(f"kante_{idx}") for h in hist if h.get("klarluft") and h.get("bin") is not None
+                   and abs(h.get("bin") - binkey) <= 5 and h.get(f"kante_{idx}") is not None]
+        if len(nachbar) >= min_n:
+            return float(np.percentile(nachbar, p)), len(nachbar)
         return None, len(vals)
     return float(np.percentile(vals, p)), len(vals)
 

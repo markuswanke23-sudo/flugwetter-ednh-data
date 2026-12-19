@@ -60,6 +60,11 @@ def bewerte(cfg, om_stunde, sicht_km, code, referenz_dunst=False, nacht_klar=Non
     if referenz_dunst and p.get("referenz"):
         plus("referenz", "Dunst/Nebel im Umland")
     klasse = 2 if punkte >= n["hoch_ab"] else 1 if punkte >= n["mittel_ab"] else 0
+    # Ohne reales Nebel-/Dunst-Indiz (Wettercode 45/48, Modellsicht < 5 km oder Dunst im Umland)
+    # bleibt ein reiner Spread/Inversions-Score bei Gruen (0) und erscheint nur als Hinweis.
+    orange_indiz = code is not None or schlecht_sicht or bool(referenz_dunst)
+    if klasse >= 1 and not orange_indiz:
+        klasse = 0
     # Ohne echtes Nebel-Indiz am Platz (Wettercode 45/48 oder Sicht unter Rot-Grenze 1,5 km)
     # bleibt ein hoher Punktescore bei erhoehtem Risiko (Orange) statt hartem Rot.
     rot_grenze = cfg["platzrunde"]["gelb"]["sicht_km"]

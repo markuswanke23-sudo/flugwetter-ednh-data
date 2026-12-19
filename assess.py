@@ -367,12 +367,18 @@ def build(ctx):
         sicht_med = None if vd is None else vd.quantile(0.5)
         lokal_t = t.astimezone(BERLIN)
         heute_lokal = now.astimezone(BERLIN).date()
-        platz_klar_jetzt = bool(ev["vis_gate"] or (own is not None and own_vis is not None and own_vis >= cfg["platzrunde"]["nebel"]["sicht_km"] and not own["fog"]))
+        umland_vis = [o for o in obs if o.get("in_filter") and o.get("vis") is not None]
+        umland_alle_klar = len(umland_vis) >= 2 and all(o["vis"] >= 8.0 and not o.get("fog") for o in umland_vis)
+        platz_klar_jetzt = bool(
+            ev["vis_gate"]
+            or (ev["base_gate"] and not ev["gegen"] and umland_alle_klar)
+            or (own is not None and own_vis is not None and own_vis >= cfg["platzrunde"]["nebel"]["sicht_km"] and not own["fog"])
+        )
         if lokal_t.date() not in klar_by_day:
             klar_by_day[lokal_t.date()] = nebel.klare_nacht(cfg, ctx.get("om") or {}, t)
-        nk, _, merkmale = nebel.bewerte(cfg, om, sicht_med, rt.nebel_code(cfg, nds),
-                                        referenz_dunst=lead <= 3 and any(r["dunst"] for r in refs),
-                                        nacht_klar=klar_by_day[lokal_t.date()], vormittag=lokal_t.hour < nebel.VORMITTAG_BIS)
+        nk, npts, merkmale = nebel.bewerte(cfg, om, sicht_med, rt.nebel_code(cfg, nds),
+                                           referenz_dunst=lead <= 3 and any(r["dunst"] for r in refs),
+                                           nacht_klar=klar_by_day[lokal_t.date()], vormittag=lokal_t.hour < nebel.VORMITTAG_BIS)
         if nk < 1 and not (platz_klar_jetzt and lokal_t.date() == heute_lokal) and nebel.haelt_an(cfg, om, t, lokal_t.date() in neblig):
             nk, merkmale = 1, ["nebliger Morgen, Auflösung unsicher (schwacher Wind)"]
         if lead <= 1 and platz_klar_jetzt:
@@ -395,6 +401,8 @@ def build(ctx):
         if om:                                         # dieselben Modellwerte, die die Stufe bestimmen: die Anzeige liest sie aus der Stundenzeile
             out["met"] = stundenwerte(om)
         zusatz = hinweise.stunde(cfg, om)
+        if nk == 0 and npts >= cfg["platzrunde"]["nebel"]["mittel_ab"] and not (lead <= 1 and platz_klar_jetzt) and not night_dunkel(night):
+            zusatz.append("Nebelgefahr (enger Spread)")
         if zusatz:
             out["hinweise"] = zusatz
         if rc:

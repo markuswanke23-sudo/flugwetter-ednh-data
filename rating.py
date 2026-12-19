@@ -306,7 +306,9 @@ def niederschlag(cfg, r, schlecht=False):
         g.append((2, "schnee", f"{name} {mm:.1f} mm/h".replace(".", ",")) if schnee_rot else (1, "schnee", name))
     if mm is not None and mm >= n["rot_ab_mm_h"] and not schnee_rot:
         g.append((2, "regen", f"{name} {mm:.1f} mm/h".replace(".", ",")))
-    if pp is not None and pp > n["gut_bis_pct"]:
+    trocken = (mm is None or mm < n.get("trocken_unter_mm_h", 0.2)) and art not in SCHNEE and art not in GEFRIEREND
+    gut_grenze = n.get("gut_bis_pct_trocken", n["gut_bis_pct"]) if trocken else n["gut_bis_pct"]
+    if pp is not None and pp > gut_grenze:
         mit = schlecht or art in SCHNEE or art in GEFRIEREND or (mm is not None and mm >= n["niederschlag_rot_mit_pop_mm_h"])
         g.append((2 if pp > n["eingeschraenkt_bis_pct"] and mit else 1, "regen", f"{name} {int(round(pp))} %"))
     stufe = max((x[0] for x in g), default=0)
@@ -372,11 +374,13 @@ def niederschlag_faktor(cfg, r, gruende):
     """Faktor auf die Chance "mindestens eingeschraenkt": 0 bei den harten Regeln (Menge ab rot_ab_mm_h, Gewitter/gefrierend), sonst
     ab der Gut-Grenze der Niederschlagswahrscheinlichkeit stetig 1 - pop_abzug_faktor * PoP (keine Sprunggrenze)."""
     n = cfg["platzrunde"]["niederschlag"]
-    pp, mm = (r or {}).get("pp"), (r or {}).get("mm")
+    pp, mm, art = (r or {}).get("pp"), (r or {}).get("mm"), (r or {}).get("art")
     hart = any(g["art"] in ("gewitter", "gefrierend") or (g["art"] == "schnee" and g["stufe"] == 2) for g in gruende)
     if hart or (mm is not None and mm >= n["rot_ab_mm_h"]):
         return 0.0
-    return 1.0 - n["pop_abzug_faktor"] * pp / 100.0 if pp is not None and pp > n["gut_bis_pct"] else 1.0
+    trocken = (mm is None or mm < n.get("trocken_unter_mm_h", 0.2)) and art not in SCHNEE and art not in GEFRIEREND
+    gut_grenze = n.get("gut_bis_pct_trocken", n["gut_bis_pct"]) if trocken else n["gut_bis_pct"]
+    return 1.0 - n["pop_abzug_faktor"] * pp / 100.0 if pp is not None and pp > gut_grenze else 1.0
 
 
 # ------------------------------------------------------------------ Zeitversatz der Vorhersage
@@ -500,7 +504,7 @@ def bewerten(cfg, e, wind_fertig=None):
     info = wind[5] if wind and len(wind) > 5 else None
     code = nebel_code(cfg, e.get("r"))
     nebel = e["f"] if "f" in e else 2 if code is not None else 0      # Klasse aus dem Punktescore, sonst allein der Wettercode
-    schlecht = bool(nebel) or any(p is not None and p < st["p_gruen_min"] for p in (pbg, pvg))
+    schlecht = nebel == 2 or any(p is not None and p < st["p_nicht_rot_min"] for p in (pbg, pvg))
     stufe_nds, gruende_nds = niederschlag(cfg, e.get("r"), schlecht)
     f_nds = niederschlag_faktor(cfg, e.get("r"), gruende_nds)
     p_green = gemeinsam(cfg, pbg, pvg, pwg, float(stufe_nds == 0))
@@ -540,8 +544,8 @@ def bewerten(cfg, e, wind_fertig=None):
         else:
             gruende.append({"art": art, "stufe": 1, "text": txt_y})
 
-    qb = base.quantile(0.25) if base else None
-    qv = vis.quantile(0.25) if vis else None
+    qb = base.quantile(0.35) if base else None
+    qv = vis.quantile(0.35) if vis else None
     bk = base_klasse(qb, cfg) if base else None
     vk = vis_klasse(qv, cfg) if vis else None
     comp("basis", pbg, pbn, "", f"Basis eher {bk} ft AGL (p ≥ {int(g['basis_agl_ft'])} ft: {int(round(100 * (pbg or 0)))} %)",

@@ -86,3 +86,22 @@ def test_nebel_score_ohne_echtes_indiz_bleibt_orange():
     assert nebel.bewerte(CFG, om, sicht_km=3.5, code=None, referenz_dunst=True)[0] == 1
     assert nebel.bewerte(CFG, om, sicht_km=3.5, code=45, referenz_dunst=False)[0] == 2
 
+
+def test_klarer_wintermorgen_bleibt_gruen_mit_nebelhinweis():
+    now = datetime(2026, 12, 19, 8, 0, tzinfo=timezone.utc)
+    ctx = _ctx_nebel_modell(now, webcam_klar=False, umland_nebel=False)
+    for k in ctx["om"]:
+        ctx["om"][k]["weather_code"] = 3
+        ctx["vis"][k] = rt.Dist([1.0, 2.0, 5.0, 8.0, 9.95], [0.0, 0.0, 0.0, 0.05, 0.05, 0.90])
+    b = assess.build(ctx)
+    h0 = b["stunden"][0]
+    assert h0["level"] == 0
+    assert "Nebelgefahr (enger Spread)" in (h0.get("hinweise") or [])
+
+
+def test_webcam_reference_nutzt_nachbar_sonnenhoehen_bin():
+    hist = [{"klarluft": True, "bin": 5, "kante_0": 0.10 + 0.01 * i} for i in range(5)]
+    val, n = webcam.reference(hist, 0, 0, 90, 5)
+    assert val is not None and n == 5
+
+
