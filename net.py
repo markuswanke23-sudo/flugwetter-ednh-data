@@ -86,9 +86,17 @@ def _set_cooldown(host, sec):
 
 
 class Throttled(Exception):
-    def __init__(self, status, wait):
-        super().__init__(f"HTTP {status} (Retry-After {wait:.0f} s)")
+    def __init__(self, status, wait, grund=""):
+        super().__init__(f"HTTP {status} (Retry-After {wait:.0f} s)" + (f": {grund}" if grund else ""))
         self.status, self.wait = status, wait
+
+
+def _grund(r):
+    """Begruendung einer Drosselung (Open-Meteo: {"reason": "Daily API request limit exceeded..."}), fuer das Log."""
+    try:
+        return str(r.json().get("reason", ""))[:120]
+    except Exception:  # noqa: BLE001
+        return ""
 
 
 def _fetch(url, timeout, headers):
@@ -97,7 +105,7 @@ def _fetch(url, timeout, headers):
     try:
         if r.status_code in THROTTLE_CODES:
             wait = retry_after_s(r.headers.get("Retry-After"))
-            raise Throttled(r.status_code, BACKOFF[0] if wait is None else wait)
+            raise Throttled(r.status_code, BACKOFF[0] if wait is None else wait, _grund(r))
         r.raise_for_status()
         return r.content
     finally:

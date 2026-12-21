@@ -521,6 +521,17 @@ def quelle_dazu(hb, name, ok):
             hb["status"] = "degradiert"
 
 
+def om_brauchbar(now, om, om_stand):
+    """Fuer den Alarm: ein abgewiesener Open-Meteo-Abruf (z. B. HTTP 429) zaehlt erst, wenn auch der gespeicherte Stand aelter als
+    betrieb.max_alter_om_alarm_h ist. Die Quelle selbst steht bis dahin nur als 'degradiert' im Status."""
+    if not om:
+        return False
+    if om_stand is None:
+        return True
+    alter = now - datetime.fromisoformat(om_stand.replace("Z", "+00:00"))
+    return alter <= timedelta(hours=CFG["betrieb"].get("max_alter_om_alarm_h", 2))
+
+
 def heartbeat(now, prev, t0, t0e, obs, metars, om, vis_d, d2, eu, status, dwd=None, sat=None, wcam=None, ens=None, om_stand=None):
     fehler_prev = ((prev.get("bewertung") or {}).get("heartbeat") or {}).get("fehler_in_folge", {})
     quellen = [
@@ -535,7 +546,7 @@ def heartbeat(now, prev, t0, t0e, obs, metars, om, vis_d, d2, eu, status, dwd=No
         {"name": "Webcam", "ok": bool(wcam) and "webcam" not in net.FAILS and not (wcam or {}).get("fehler"), "optional": True,
          "hinweis": (wcam or {}).get("hinweis")},
     ]
-    kritisch = {"modell": quellen[0]["ok"] and quellen[0]["alter_h"] <= CFG["betrieb"]["max_alter_modell_h"], "metar": quellen[2]["ok"], "open-meteo": quellen[4]["ok"]}
+    kritisch = {"modell": quellen[0]["ok"] and quellen[0]["alter_h"] <= CFG["betrieb"]["max_alter_modell_h"], "metar": quellen[2]["ok"], "open-meteo": om_brauchbar(now, om, om_stand)}
     folge = {k: (0 if ok else fehler_prev.get(k, 0) + 1) for k, ok in kritisch.items()}
     bad = [k for k, v in kritisch.items() if not v]
     st = "ok" if not bad and all(q["ok"] for q in quellen if not q.get("optional")) else "kritisch" if any(folge[k] >= 2 for k in bad) else "degradiert"

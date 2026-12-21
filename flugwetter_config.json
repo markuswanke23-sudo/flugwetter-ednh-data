@@ -243,6 +243,7 @@
     "max_alter_om_h": 6,
     "_hinweis_om_heute": "Fuer heute gilt ein kuerzerer Open-Meteo-Zwischenspeicher: aeltere Werte zaehlen nur fuer die Folgetage, die heutigen Stunden sind dann grau (unbekannt).",
     "max_alter_om_heute_h": 3,
+    "max_alter_om_alarm_h": 2,
     "kritische_quellen": ["modell", "metar"]
   },
 
